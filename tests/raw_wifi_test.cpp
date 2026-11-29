@@ -21,17 +21,27 @@ int main() {
         beacon[13 + 10 + i] = ap[i];
         beacon[13 + 16 + i] = ap[i];
     }
-    beacon[13 + 34] = 0x10;
+    beacon[13 + 32] = 0xc8; beacon[13 + 33] = 0x00; // 200 TU beacon interval.
+    beacon[13 + 34] = 0x31; beacon[13 + 35] = 0x04; // Capability flags.
     beacon.insert(beacon.end(), {0, 4, 'T', 'e', 's', 't', 3, 1, 1,
         48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
         1, 0, 0, 15, 172, 2, 0, 0});
     FrameObservation observed;
     assert(parse_monitor_frame(beacon.data(), beacon.size(), observed));
     assert(observed.beacon && observed.bssid == "10:20:30:40:50:60");
-    assert(observed.ssid == "Test" && observed.security == "WPA2 Personal");
+    assert(observed.ssid == "Test" && observed.raw_ssid == "Test" && observed.security == "WPA2 Personal");
+    assert(observed.beacon_interval == 200 && observed.capability == 0x0431);
     assert(observed.security_info.akm == "PSK" && observed.security_info.pairwise == "CCMP-128");
     assert(observed.frequency_mhz == 2437 && observed.has_rssi && observed.rssi == -48);
     assert(observed.advertised_frequency_mhz == 2412);
+    auto hidden_beacon = beacon;
+    hidden_beacon.erase(hidden_beacon.begin() + 51, hidden_beacon.begin() + 55);
+    hidden_beacon[50] = 0;
+    assert(parse_monitor_frame(hidden_beacon.data(), hidden_beacon.size(), observed));
+    assert(observed.beacon_frame && observed.hidden_ssid && observed.raw_ssid.empty());
+    hidden_beacon[13] = 0x50; // Probe response with an empty SSID is not hidden-beacon state.
+    assert(parse_monitor_frame(hidden_beacon.data(), hidden_beacon.size(), observed));
+    assert(!observed.beacon_frame && !observed.hidden_ssid);
     auto ht_beacon = beacon;
     ht_beacon[13 + 36 + 6] = 61; // HT Operation primary channel, without DS Parameters.
     ht_beacon[13 + 36 + 8] = 36;

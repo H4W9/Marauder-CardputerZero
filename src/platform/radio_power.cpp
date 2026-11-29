@@ -3,6 +3,7 @@
 #include "wireless_adapters.h"
 #include "ble_classify.h"
 #include "deauth_attack.h"
+#include "csa_attack.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -115,6 +116,55 @@ std::string MonitorSession::deauthenticate(const std::string& bssid, const std::
         if (c == '\n') return reply;
         reply += c;
     }
+#endif
+    return "Transmit request unavailable";
+}
+
+std::string MonitorSession::channel_switch(const std::string& bssid, const std::string& ssid,
+                                                   unsigned source_frequency_mhz, unsigned target_frequency_mhz,
+                                                   unsigned beacon_interval, unsigned capability, unsigned rounds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+#if defined(__linux__) && !USE_DESKTOP
+    auto ap = bssid;
+    std::transform(ap.begin(), ap.end(), ap.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if (!platform::wireless::valid_unicast_mac(ap) || ssid.size() > 32 || !source_frequency_mhz ||
+        !target_frequency_mhz || source_frequency_mhz == target_frequency_mhz ||
+        !beacon_interval || beacon_interval > 65535 ||
+        capability > 65535 || rounds < 1 || rounds > 3) return "Invalid CSA request";
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(ssid.size() * 2);
+    for (const auto byte : ssid) {
+        const auto value = static_cast<unsigned char>(byte);
+        encoded.push_back(digits[value >> 4]); encoded.push_back(digits[value & 15]);
+    }
+    if (encoded.empty()) encoded = "-";
+    const auto command = "CSA " + ap + " " + std::to_string(source_frequency_mhz) + " " +
+        std::to_string(target_frequency_mhz) + " " + std::to_string(beacon_interval) + " " +
+        std::to_string(capability) + " " + encoded + " " + std::to_string(rounds) + "\n";
+    if (command.size() >= 128 || channel_ < 0 ||
+        send(channel_, command.data(), command.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(command.size()))
+        return "Monitor session unavailable";
+    std::string reply;
+    char c;
+    while (reply.size() < 64) {
+        pollfd ready{channel_, POLLIN, 0};
+        const auto status = poll(&ready, 1, 3000);
+        if (status <= 0 || !(ready.revents & POLLIN)) {
+            shutdown(channel_, SHUT_RDWR);
+            return "Transmit helper timeout";
+        }
+        const auto n = recv(channel_, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n != 1) return "Monitor helper disconnected";
+        if (c == '\n') return reply;
+        reply += c;
+    }
+#else
+    (void)bssid; (void)ssid; (void)source_frequency_mhz; (void)target_frequency_mhz;
+    (void)beacon_interval; (void)capability; (void)rounds;
 #endif
     return "Transmit request unavailable";
 }

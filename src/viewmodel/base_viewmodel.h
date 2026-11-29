@@ -23,6 +23,7 @@
 #include "raw_wifi.h"
 #include "pineapple_wifi.h"
 #include "deauth_attack.h"
+#include "csa_attack.h"
 #include "remote_id_wifi.h"
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
@@ -339,6 +340,14 @@ public:
     const auto& deauth_message() const { return deauth_message_; }
     const auto& deauth_plan() const { return deauth_plan_; }
     bool deauth_sent() const { return deauth_sent_; }
+    size_t csa_cursor() const { return csa_cursor_; }
+    const auto& csa_selected() const { return csa_selected_; }
+    size_t csa_selected_count() const {
+        return static_cast<size_t>(std::count(csa_selected_.begin(), csa_selected_.end(), true));
+    }
+    const auto& csa_plan() const { return csa_plan_; }
+    const auto& csa_message() const { return csa_message_; }
+    bool csa_sent() const { return csa_sent_; }
     const auto& wifi_feed_frames() const { return wifi_feed_frames_; }
     size_t wifi_feed_offset() const { return wifi_feed_offset_; }
     uint64_t wifi_feed_count() const { return wifi_feed_count_; }
@@ -390,6 +399,9 @@ private:
     void open_deauth_targets();
     void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
     void execute_deauth();
+    void show_csa_page();
+    void prepare_csa(bool all_observed);
+    void execute_csa();
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
     void finish_wifi_scan_if_ready();
@@ -544,6 +556,12 @@ private:
     bool deauth_sent_{};
     bool deauth_entry_{};
     bool deauth_from_station_{};
+    std::size_t csa_cursor_{};
+    std::vector<bool> csa_selected_;
+    platform::wireless::CsaPlan csa_plan_;
+    std::string csa_message_;
+    bool csa_sent_{};
+    bool csa_entry_{};
     std::string wifi_feed_target_;
     bool wifi_feed_station_{};
     std::deque<platform::wireless::FrameSummary> wifi_feed_frames_;

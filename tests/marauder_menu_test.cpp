@@ -72,9 +72,11 @@ int main() {
     menu.back();
     select_index(menu, 2);
     menu.activate();
-    if (menu.item_count() != 3 || !menu.item(0).available ||
-        menu.activate() != MarauderMenuAction::OpenDeauth ||
-        menu.item(1).available || menu.item(2).available) return 26;
+    if (menu.item_count() != 4 || !menu.item(0).available ||
+        menu.activate() != MarauderMenuAction::OpenDeauth) return 26;
+    menu.next();
+    if (!menu.item(1).available || menu.activate() != MarauderMenuAction::OpenChannelSwitch ||
+        menu.item(2).available || menu.item(3).available) return 26;
     menu.back();
     select_index(menu, 3);
     menu.activate();

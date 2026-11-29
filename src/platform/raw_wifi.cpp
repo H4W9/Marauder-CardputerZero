@@ -204,7 +204,10 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
         if (length < 36) return false;
         bssid = frame + 16;
         out.beacon = true;
-        out.security_info = interpret_security((le16(frame + 34) & 0x10) != 0,
+        out.beacon_frame = subtype == 8;
+        out.beacon_interval = static_cast<uint16_t>(le16(frame + 32));
+        out.capability = static_cast<uint16_t>(le16(frame + 34));
+        out.security_info = interpret_security((out.capability & 0x10) != 0,
                                                frame + 36, length - 36);
         out.security = out.security_info.summary;
         unsigned ds_channel{}, ht_channel{};
@@ -212,8 +215,13 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
             const unsigned tag = frame[pos], count = frame[pos + 1];
             pos += 2;
             if (pos + count > length) break;
-            if (tag == 0 && count && out.ssid.empty()) {
-                for (unsigned n = 0; n < count && n < 32; ++n) {
+            if (tag == 0) {
+                out.hidden_ssid = out.beacon_frame && count == 0;
+            }
+            if (tag == 0 && count && out.raw_ssid.empty()) {
+                const auto kept = std::min(count, 32u);
+                out.raw_ssid.assign(reinterpret_cast<const char*>(frame + pos), kept);
+                for (unsigned n = 0; n < kept; ++n) {
                     const auto c = frame[pos + n];
                     out.ssid += c >= 32 && c < 127 ? static_cast<char>(c) : '?';
                 }

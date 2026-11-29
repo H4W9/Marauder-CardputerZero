@@ -33,6 +33,7 @@ enum class MarauderMenuAction {
     None,
     OpenWifiScan,
     OpenDeauth,
+    OpenChannelSwitch,
     OpenRawCapture,
     OpenBluetoothRaw,
     OpenBluetoothDevices,

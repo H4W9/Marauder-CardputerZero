@@ -34,6 +34,7 @@ struct FrameObservation {
     std::string bssid;
     std::string client;
     std::string ssid;
+    std::string raw_ssid;
     std::string security;
     SecurityInfo security_info;
     int frequency_mhz{};
@@ -42,6 +43,10 @@ struct FrameObservation {
     bool has_rssi{};
     bool client_transmitted{};
     bool beacon{};
+    bool beacon_frame{};
+    bool hidden_ssid{};
+    uint16_t beacon_interval{100};
+    uint16_t capability{0x0031};
     EapolEvidence eapol;
 };
 
