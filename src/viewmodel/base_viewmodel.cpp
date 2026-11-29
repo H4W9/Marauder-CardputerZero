@@ -2071,10 +2071,10 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
                     summary.kind == platform::wireless::FrameKind::RemoteId &&
                     platform::remote_id::decode_monitor_frame(bytes, static_cast<size_t>(count), remote_packet);
                 platform::wireless::PineappleObservation pineapple;
-                const bool has_pineapple = pineapple_mode ?
-                    platform::wireless::inspect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple) :
-                    raw_mode && has_summary && summary.kind == platform::wireless::FrameKind::Pineapple &&
-                    platform::wireless::detect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple);
+                // Feed every raw beacon through the behavior tracker so candidates that
+                // emerge only after several distinct SSIDs are retained too.
+                const bool has_pineapple = (pineapple_mode || raw_mode) &&
+                    platform::wireless::inspect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple);
                 platform::wireless::ProbeRequestObservation probe_request;
                 const bool has_probe_request = raw_mode && wifi_list_builder_ &&
                     platform::wireless::parse_probe_request(bytes, static_cast<size_t>(count), probe_request);
@@ -2128,21 +2128,10 @@ void BaseViewModel::stop_wifi_capture() {
     wifi_scan_running_ = false;
     wardrive_active_radios_ = 0;
     wardrive_tuned_frequency_ = 0;
-    std::vector<platform::remote_id::Packet> remote;
-    std::vector<platform::wireless::PineappleObservation> pineapple;
-    std::vector<platform::wireless::ProbeRequestObservation> probe_requests;
-    {
-        std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
-        incoming_frames_.clear();
-        incoming_summaries_.clear();
-        probe_requests.swap(incoming_probe_requests_);
-        remote.swap(incoming_remote_);
-        pineapple.swap(incoming_pineapple_);
-    }
-    if (!remote.empty()) finish_remote_observations(remote);
-    if (!pineapple.empty()) finish_pineapple_observations(pineapple);
-    for (const auto& request : probe_requests)
-        platform::wireless::merge_probe_request(probe_requests_, request, 256);
+    // Drain the final producer batch before presenting any retained inventory.
+    // This preserves APs, stations, probe requests, Remote ID, and Pineapple clues
+    // captured between the last UI timer tick and thread shutdown.
+    finish_wifi_scan_if_ready();
     fox_hunt_.reset();
     fox_target_ = FoxTarget::None;
 }
