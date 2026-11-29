@@ -25,6 +25,10 @@ bool valid_unicast_mac(const std::string& mac) {
     return (first & 1u) == 0 && lower(mac) != "00:00:00:00:00:00";
 }
 
+bool should_start_deauth_discovery(bool scan_running, bool inventory_empty) {
+    return !scan_running && inventory_empty;
+}
+
 DeauthPlan build_deauth_plan(const std::string& bssid,
                              const std::vector<std::string>& observed,
                              const std::vector<bool>& selected,

@@ -3,6 +3,10 @@
 #include <cassert>
 
 int main() {
+    assert(platform::wireless::should_start_deauth_discovery(false, true));
+    assert(!platform::wireless::should_start_deauth_discovery(false, false));
+    assert(!platform::wireless::should_start_deauth_discovery(true, true));
+    assert(!platform::wireless::should_start_deauth_discovery(true, false));
     using namespace platform::wireless;
     assert(valid_unicast_mac("02:11:22:33:44:55"));
     assert(!valid_unicast_mac("ff:ff:ff:ff:ff:ff"));

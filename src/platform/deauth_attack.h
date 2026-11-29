@@ -14,6 +14,8 @@ struct DeauthPlan {
 };
 
 bool valid_unicast_mac(const std::string& mac);
+bool should_start_deauth_discovery(bool scan_running, bool inventory_empty);
+
 DeauthPlan build_deauth_plan(const std::string& bssid,
                              const std::vector<std::string>& observed,
                              const std::vector<bool>& selected,

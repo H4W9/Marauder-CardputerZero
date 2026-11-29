@@ -243,9 +243,10 @@ void BaseViewModel::show_deauth_page() {
     wifi_scan_details_expanded_ = true;
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
-    // Reuse the existing AP/station inventory when returning from Discover.
-    // Only an empty inventory should begin as a fresh target scan.
-    if (!wifi_scan_running_) start_wifi_scan(wifi_networks_.empty());
+    // A populated inventory is a static target list: do not resume capture merely
+    // because the user opened an attack. Empty inventories still need discovery.
+    if (platform::wireless::should_start_deauth_discovery(wifi_scan_running_, wifi_networks_.empty()))
+        start_wifi_scan(true);
 }
 
 void BaseViewModel::open_deauth_targets() {
@@ -293,7 +294,7 @@ void BaseViewModel::execute_deauth() {
     if (wifi_scan_detail_index_ >= wifi_networks_.size() || deauth_plan_.targets.empty()) return;
     const auto& ap = wifi_networks_[wifi_scan_detail_index_];
     const auto mhz = static_cast<unsigned>(ap.frequency_mhz);
-    if (!wifi_scan_running_ || !mhz) { deauth_message_ = "Monitor capture unavailable"; publish_wifi_scan(); return; }
+    if (!mhz) { deauth_message_ = "AP channel unavailable"; publish_wifi_scan(); return; }
     if (pcap_pinned_frequency() && pcap_pinned_frequency() != mhz) {
         deauth_message_ = "Stop target PCAP to change channel"; publish_wifi_scan(); return;
     }
