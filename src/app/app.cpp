@@ -471,7 +471,7 @@ private:
                 if (view_model_.wifi_view() == 1) view_model_.advance_wifi_info_tab();
                 else if (view_model_.wifi_view() == 0 || view_model_.wifi_view() == 11 || view_model_.wifi_view() == 19) {
                     const auto warning = view_model_.collection_warning(model::RadioRequirement::Monitor);
-                    if (warning.empty()) view_model_.start_wifi_scan(true);
+                    if (warning.empty()) view_model_.restart_wifi_scan();
                     else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);
                 }
                 return true;

@@ -61,11 +61,11 @@ constexpr std::array<HelpRow, 5> kWifiScanRows = {{
     {"HELP", "Context help"},
 }};
 constexpr std::array<HelpRow, 5> kRawCaptureRows = {{
-    {"Z / C", "Previous / next supported channel"},
-    {"H", "Toggle automatic channel hopping"},
-    {"B", "Build AP and station lists"},
+    {"Z / C / H", "Tune channel / toggle hopping"},
+    {"B", "Build AP, station, and probe lists"},
     {"T", "Frame-type filters"},
     {"ENTER", "Show observed access points"},
+    {"D", "Show observed stations"},
 }};
 constexpr std::array<HelpRow, 5> kBluetoothRows = {{
     {"B", "Build or pause device list"},

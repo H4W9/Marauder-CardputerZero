@@ -187,6 +187,61 @@ bool frame_matches_target(const FrameSummary& frame, std::string_view mac, int f
            (!frequency_mhz || !frame.frequency_mhz || frame.frequency_mhz == frequency_mhz);
 }
 
+bool parse_probe_request(const uint8_t* bytes, std::size_t size, ProbeRequestObservation& out) {
+    out = {};
+    std::size_t header{};
+    if (!radiotap(bytes, size, header, out.frequency_mhz, out.rssi, out.has_rssi) ||
+        header + 24 > size) return false;
+    const auto* frame = bytes + header;
+    const auto length = size - header;
+    const auto control = le16(frame);
+    if ((control & 3) != 0 || ((control >> 2) & 3) != 0 ||
+        ((control >> 4) & 15) != 4 || !individual(frame + 10))
+        return false;
+    out.station = address(frame + 10);
+    bool found_ssid = false;
+    for (std::size_t pos = 24; pos + 2 <= length;) {
+        const auto tag = frame[pos];
+        const auto count = static_cast<std::size_t>(frame[pos + 1]);
+        pos += 2;
+        if (pos + count > length) return false;
+        if (tag == 0) {
+            if (count > 32) return false;
+            found_ssid = true;
+            out.wildcard = count == 0;
+            out.raw_ssid.assign(reinterpret_cast<const char*>(frame + pos), count);
+            out.ssid = out.wildcard ? "<hidden>" : "";
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto c = frame[pos + i];
+                out.ssid += c >= 32 && c < 127 ? static_cast<char>(c) : '?';
+            }
+            break;
+        }
+        pos += count;
+    }
+    return found_ssid;
+}
+
+bool merge_probe_request(std::vector<ProbeRequestRecord>& records,
+                         const ProbeRequestObservation& observation,
+                         std::size_t limit) {
+    auto found = std::find_if(records.begin(), records.end(), [&](const auto& record) {
+        return record.wildcard == observation.wildcard && record.raw_ssid == observation.raw_ssid;
+    });
+    if (found == records.end()) {
+        if (!limit || records.size() >= limit) return false;
+        records.push_back({observation.ssid, observation.raw_ssid, observation.station, 1,
+                           observation.frequency_mhz, observation.rssi,
+                           observation.has_rssi, observation.wildcard});
+        return true;
+    }
+    if (found->requests != std::numeric_limits<uint32_t>::max()) ++found->requests;
+    found->last_station = observation.station;
+    found->frequency_mhz = observation.frequency_mhz;
+    if (observation.has_rssi) { found->rssi = observation.rssi; found->has_rssi = true; }
+    return true;
+}
+
 bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservation& out) {
     out = {};
     std::size_t header{};

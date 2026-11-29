@@ -359,6 +359,8 @@ public:
     bool raw_auto_hop() const { return raw_auto_hop_; }
     const auto& station_refs() const { return station_refs_; }
     size_t station_cursor() const { return station_cursor_; }
+    const auto& probe_requests() const { return probe_requests_; }
+    size_t probe_request_cursor() const { return probe_request_cursor_; }
     uint32_t raw_filter_mask() const { return raw_filter_mask_; }
     size_t raw_filter_cursor() const { return raw_filter_cursor_; }
     uint64_t raw_displayed_count() const { return raw_displayed_count_; }
@@ -366,6 +368,8 @@ public:
     void toggle_raw_auto_hop();
     void step_raw_channel(int direction);
     void show_station_list();
+    void show_station_inventory_page();
+    void show_probe_requests_page();
     void show_raw_filters();
     const auto& wifi_feed_target() const { return wifi_feed_target_; }
     bool wifi_feed_station() const { return wifi_feed_station_; }
@@ -377,6 +381,7 @@ public:
     void advance_wifi_info_tab();
     bool system_details_open() const { return system_info_.details_expanded(); }
     void start_wifi_scan(bool clear_results = false);
+    void restart_wifi_scan();
     void previous_wifi_scan_page();
     void next_wifi_scan_page();
     void toggle_wifi_scan_details();
@@ -406,6 +411,7 @@ private:
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
     void finish_wifi_scan_if_ready();
+    bool resume_wifi_capture_for_target(int return_view);
     bool begin_wifi_fox_hunt(bool station);
     bool begin_pineapple_fox_hunt();
     void begin_remote_fox_hunt();
@@ -595,8 +601,11 @@ private:
     std::string fox_label_, fox_vendor_;
     uint32_t fox_ui_tick_{};
     bool station_from_global_{};
+    bool station_inventory_entry_{};
     std::vector<std::pair<size_t, size_t>> station_refs_;
     size_t station_cursor_{};
+    std::vector<platform::wireless::ProbeRequestRecord> probe_requests_;
+    size_t probe_request_cursor_{};
     uint32_t raw_filter_mask_{};
     size_t raw_filter_cursor_{};
     uint64_t raw_displayed_count_{};
@@ -608,6 +617,7 @@ private:
     std::vector<platform::wireless::FrameSummary> incoming_summaries_;
     std::vector<platform::remote_id::Packet> incoming_remote_;
     std::vector<platform::wireless::PineappleObservation> incoming_pineapple_;
+    std::vector<platform::wireless::ProbeRequestObservation> incoming_probe_requests_;
     std::thread wifi_scan_thread_;
     std::vector<unsigned> wifi_frequencies_;
     std::future<std::string> wifi_hop_job_;
