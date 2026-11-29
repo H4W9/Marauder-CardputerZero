@@ -80,7 +80,7 @@ public:
     std::string toggle_pcap_capture();
     std::string toggle_selected_pcap_capture();
     bool pcap_action_selected() const {
-        return (wifi_view_ == 4 && wifi_operation_index_ == 4) ||
+        return (wifi_view_ == 4 && wifi_operation_index_ == 5) ||
                (wifi_view_ == 5 && wifi_operation_index_ == 3) ||
                (wifi_view_ == 12 && pineapple_action_cursor_ == 3);
     }
