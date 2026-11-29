@@ -243,8 +243,9 @@ void BaseViewModel::show_deauth_page() {
     wifi_scan_details_expanded_ = true;
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
-    if (wifi_scan_running_) stop_wifi_capture();
-    start_wifi_scan(true);
+    // Reuse the existing AP/station inventory when returning from Discover.
+    // Only an empty inventory should begin as a fresh target scan.
+    if (!wifi_scan_running_) start_wifi_scan(wifi_networks_.empty());
 }
 
 void BaseViewModel::open_deauth_targets() {
