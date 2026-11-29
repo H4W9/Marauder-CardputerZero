@@ -258,6 +258,7 @@ void BaseModel::toggle_page() {
         case AppPage::BluetoothAdapters:
         case AppPage::PcapFiles:
         case AppPage::WardriveFiles:
+        case AppPage::PortalFiles:
         case AppPage::RemoteId:
         case AppPage::GpsTool:
         case AppPage::MapPacks:

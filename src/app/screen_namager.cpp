@@ -13,6 +13,7 @@
 #include "wifi_scan_screen.h"
 #include "traffic_screen.h"
 #include "pcap_files_screen.h"
+#include "portal_files_screen.h"
 #include "remote_id_screen.h"
 #include "map_packs_screen.h"
 #include "gps_tool_screen.h"
@@ -121,6 +122,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::RemoteId:
             load_screen(std::make_unique<screen::RemoteIdScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::PortalFiles:
+            load_screen(std::make_unique<screen::PortalFilesScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

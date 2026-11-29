@@ -101,6 +101,13 @@ constexpr std::array<HelpRow, 5> kPcapRows = {{
     {"P", "Start / stop PCAP"},
     {"ESC", "Back to Device"},
 }};
+constexpr std::array<HelpRow, 5> kPortalRows = {{
+    {"F / X", "Browse drives or HTML files"},
+    {"Z / C", "Back / open or mark"},
+    {"I / A", "Import marked / import all"},
+    {"R / DEL", "Refresh / remove local file"},
+    {"ESC", "Back or cancel import"},
+}};
 constexpr std::array<HelpRow, 5> kWardriveFileRows = {{
     {"F / X", "Browse wardrive logs"},
     {"ENTER", "File and upload information"},
@@ -246,17 +253,18 @@ void HelpPopup::update_rows(model::AppPage page) {
     const bool diagnostics = page == model::AppPage::Diagnostics;
     const bool pcap = page == model::AppPage::PcapFiles;
     const bool wardrive_files = page == model::AppPage::WardriveFiles;
+    const bool portal_files = page == model::AppPage::PortalFiles;
     const bool maps = page == model::AppPage::MapPacks;
     const bool remote = page == model::AppPage::RemoteId;
     const bool bluetooth = page == model::AppPage::BluetoothCapture;
     lv_label_set_text(page_badge_, bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
-        wardrive_files ? "WARDRIVE LOGS" : pcap ? "CAPTURES" : traffic ? "MONITOR" : list ? "MENU" :
+        portal_files ? "PORTAL HTML" : wardrive_files ? "WARDRIVE LOGS" : pcap ? "CAPTURES" : traffic ? "MONITOR" : list ? "MENU" :
         radios ? "RADIO SETUP" : adapters ? "ADAPTERS" : raw_capture ? "RAW FRAMES" :
         wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU");
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
         const auto& row = bluetooth ? kBluetoothRows[i] : remote ? kRemoteIdRows[i] : maps ? kMapRows[i] :
-            wardrive_files ? kWardriveFileRows[i] : pcap ? kPcapRows[i] : traffic ? kTrafficRows[i] :
+            portal_files ? kPortalRows[i] : wardrive_files ? kWardriveFileRows[i] : pcap ? kPcapRows[i] : traffic ? kTrafficRows[i] :
             list ? kListMenuRows[i] : radios ? kRadioRows[i] : adapters ? kAdapterRows[i] :
             raw_capture ? kRawCaptureRows[i] : wifi_scan ? kWifiScanRows[i] :
             diagnostics ? kDiagnosticsRows[i] : kDashboardRows[i];

@@ -54,6 +54,7 @@ enum class MarauderMenuAction {
     OpenTraffic,
     OpenPcapFiles,
     OpenWardriveFiles,
+    OpenPortalFiles,
     OpenMapPacks,
     CycleTrafficSource,
     OpenAdapters,
