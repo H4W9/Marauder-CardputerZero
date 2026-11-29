@@ -2,6 +2,7 @@
 #include "radio_power.h"
 #include "wireless_adapters.h"
 #include "ble_classify.h"
+#include "deauth_attack.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -80,6 +81,42 @@ std::string MonitorSession::tune(unsigned mhz) {
     }
 #endif
     return "Channel tune unavailable";
+}
+
+std::string MonitorSession::deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+#if defined(__linux__) && !USE_DESKTOP
+    auto ap = bssid;
+    auto station = target;
+    const auto lower = [](std::string& value) {
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+    };
+    lower(ap); lower(station);
+    if (!platform::wireless::valid_unicast_mac(ap) ||
+        (station != "ff:ff:ff:ff:ff:ff" && !platform::wireless::valid_unicast_mac(station)) ||
+        rounds < 1 || rounds > 3) return "Invalid deauth request";
+    const auto command = "DEAUTH " + ap + " " + station + " " + std::to_string(rounds) + "\n";
+    if (channel_ < 0 || send(channel_, command.data(), command.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(command.size()))
+        return "Monitor session unavailable";
+    std::string reply;
+    char c;
+    while (reply.size() < 64) {
+        pollfd ready{channel_, POLLIN, 0};
+        const auto status = poll(&ready, 1, 3000);
+        if (status <= 0 || !(ready.revents & POLLIN)) {
+            shutdown(channel_, SHUT_RDWR);
+            return "Transmit helper timeout";
+        }
+        const auto n = recv(channel_, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n != 1) return "Monitor helper disconnected";
+        if (c == '\n') return reply;
+        reply += c;
+    }
+#endif
+    return "Transmit request unavailable";
 }
 
 int MonitorSession::capture_socket() {

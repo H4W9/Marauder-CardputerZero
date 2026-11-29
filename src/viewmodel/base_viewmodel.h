@@ -22,6 +22,7 @@
 #include "ble_classify.h"
 #include "raw_wifi.h"
 #include "pineapple_wifi.h"
+#include "deauth_attack.h"
 #include "remote_id_wifi.h"
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
@@ -29,6 +30,7 @@
 #include "wardrive_files.h"
 #include "map_packs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cstddef>
@@ -77,8 +79,8 @@ public:
     std::string toggle_pcap_capture();
     std::string toggle_selected_pcap_capture();
     bool pcap_action_selected() const {
-        return (wifi_view_ == 4 && wifi_operation_index_ == 3) ||
-               (wifi_view_ == 5 && wifi_operation_index_ == 2) ||
+        return (wifi_view_ == 4 && wifi_operation_index_ == 4) ||
+               (wifi_view_ == 5 && wifi_operation_index_ == 3) ||
                (wifi_view_ == 12 && pineapple_action_cursor_ == 3);
     }
     bool pcap_recording_target(platform::pcap::Scope scope, const std::string& mac) const {
@@ -327,6 +329,16 @@ public:
     int wifi_info_tab() const { return wifi_info_tab_; }
     size_t wifi_client_cursor() const { return wifi_client_index_; }
     size_t wifi_operation_cursor() const { return wifi_operation_index_; }
+    size_t deauth_target_cursor() const { return deauth_target_cursor_; }
+    const auto& deauth_selected() const { return deauth_selected_; }
+    const auto& deauth_stations() const { return deauth_station_macs_; }
+    auto deauth_scope() const { return deauth_scope_; }
+    size_t deauth_selected_count() const {
+        return static_cast<size_t>(std::count(deauth_selected_.begin(), deauth_selected_.end(), true));
+    }
+    const auto& deauth_message() const { return deauth_message_; }
+    const auto& deauth_plan() const { return deauth_plan_; }
+    bool deauth_sent() const { return deauth_sent_; }
     const auto& wifi_feed_frames() const { return wifi_feed_frames_; }
     size_t wifi_feed_offset() const { return wifi_feed_offset_; }
     uint64_t wifi_feed_count() const { return wifi_feed_count_; }
@@ -374,6 +386,10 @@ private:
     void publish_diagnostics();
     void publish_wifi_scan();
     void publish_remote();
+    void show_deauth_page();
+    void open_deauth_targets();
+    void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
+    void execute_deauth();
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
     void finish_wifi_scan_if_ready();
@@ -519,6 +535,15 @@ private:
     int wifi_info_tab_{0};
     std::size_t wifi_client_index_{};
     std::size_t wifi_operation_index_{};
+    std::size_t deauth_target_cursor_{};
+    std::vector<bool> deauth_selected_;
+    std::vector<std::string> deauth_station_macs_;
+    platform::wireless::DeauthScope deauth_scope_{platform::wireless::DeauthScope::SelectedStations};
+    platform::wireless::DeauthPlan deauth_plan_;
+    std::string deauth_message_;
+    bool deauth_sent_{};
+    bool deauth_entry_{};
+    bool deauth_from_station_{};
     std::string wifi_feed_target_;
     bool wifi_feed_station_{};
     std::deque<platform::wireless::FrameSummary> wifi_feed_frames_;

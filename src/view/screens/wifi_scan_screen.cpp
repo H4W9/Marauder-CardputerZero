@@ -83,8 +83,12 @@ void WifiScanScreen::render() {
     const bool pine_info = mode == 13;
     const bool pine_fox = mode == 14;
     const bool pine_feed = mode == 15;
+    const bool deauth_ap = mode == 16;
+    const bool deauth_targets = mode == 17;
+    const bool deauth_confirm = mode == 18;
     const bool details = (mode == 1 || mode == 3) && cursor < items.size();
     const auto* clients = cursor < items.size() ? &items[cursor].clients : nullptr;
+    const auto& deauth_stations = vm.deauth_stations();
     const bool client_list = mode == 2 && clients;
     const bool operations = mode == 4 || mode == 5 || pine_ops;
     const bool fox = mode == 10 || pine_fox;
@@ -93,10 +97,11 @@ void WifiScanScreen::render() {
     const bool station_list = mode == 8;
     const bool filter_list = mode == 9;
     const auto selected = pine_list ? pine_cursor : pine_ops ? vm.pineapple_action_cursor() :
-        filter_list ? vm.raw_filter_cursor() : station_list ? vm.station_cursor() :
+        deauth_targets ? vm.deauth_target_cursor() : filter_list ? vm.raw_filter_cursor() : station_list ? vm.station_cursor() :
         operations ? vm.wifi_operation_cursor() : client_list || mode == 3 ? vm.wifi_client_cursor() : cursor;
     const auto total = pine_list ? pineapples.size() : pine_ops ? size_t{4} :
-        operations ? (mode == 4 ? size_t{5} : size_t{4}) :
+        deauth_targets ? deauth_stations.size() + 3 :
+        operations ? (mode == 4 ? size_t{6} : size_t{5}) :
         filter_list ? static_cast<size_t>(platform::wireless::FrameKind::Count) + 1 :
         station_list ? vm.station_refs().size() :
         (client_list || mode == 3) && clients ? clients->size() : items.size();
@@ -104,7 +109,8 @@ void WifiScanScreen::render() {
     auto accent = colors.success;
     lv_label_set_text(title_, fox ? "Fox hunt" : pine_list ? "Pineapples" : pine_ops ? "Device actions" :
                       pine_info ? "Candidate info" : pine_feed ? "Device traffic" :
-                      raw_feed ? "Raw frames" : filter_list ? "Frame filters" : station_list ? "Stations" :
+                      deauth_ap ? "Choose AP" : deauth_targets ? "Deauth targets" :
+                      deauth_confirm ? (vm.deauth_sent() ? "Deauth result" : "Confirm deauth") : raw_feed ? "Raw frames" : filter_list ? "Frame filters" : station_list ? "Stations" :
                       feed ? (vm.wifi_feed_station() ? "Station traffic" : "AP traffic") :
                       mode == 5 ? "Station operations" : mode == 4 ? "AP operations" :
                       mode == 3 ? "Client info" : client_list ? "Observed clients" :
@@ -112,7 +118,7 @@ void WifiScanScreen::render() {
                                 vm.wifi_info_tab() == 2 ? "AP encryption" : "Access point info" :
                       "Access points");
     lv_obj_set_style_text_color(title_, colors.text, 0);
-    const bool show_channel = mode == 0 || raw_feed || station_list || filter_list || fox || pine_list || pine_feed;
+    const bool show_channel = mode == 0 || raw_feed || station_list || filter_list || fox || pine_list || pine_feed || deauth_ap;
     lv_obj_set_width(title_, show_channel ? 112 : 158);
     lv_label_set_text(channel_, show_channel ?
         (vm.wifi_tuned_frequency() ? ("CH " + std::to_string(platform::wireless::channel_number(vm.wifi_tuned_frequency()))).c_str() : "CH --") : "");
@@ -121,7 +127,7 @@ void WifiScanScreen::render() {
         (vm.list_builder_active() ? "BUILD" : "B OFF") : "");
     lv_obj_set_style_text_color(builder_, vm.list_builder_active() ? colors.success : colors.text_disabled, 0);
     const auto count = fox ? std::to_string(vm.fox_hunt().frames()) + " frames" :
-        raw_feed ? std::to_string(vm.raw_displayed_count()) + "/" +
+        deauth_confirm ? (vm.deauth_sent() ? "RESULT" : "CONFIRM") : raw_feed ? std::to_string(vm.raw_displayed_count()) + "/" +
                                     std::to_string(vm.raw_feed_count()) :
         (mode == 6 || pine_feed) ? std::to_string(vm.wifi_feed_count()) + " frames" :
         !vm.wifi_error().empty() ? "Needs attention" :
@@ -156,9 +162,9 @@ void WifiScanScreen::render() {
     for (size_t i = 0; i < rows_.size(); ++i) {
         auto& row = rows_[i];
         const auto index = feed ? feed_start + i : first_ + i;
-        if (details || pine_info || (feed ? index >= feed_end : index >= total)) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+        if (details || pine_info || deauth_confirm || (feed ? index >= feed_end : index >= total)) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
-        const bool compact = feed || operations;
+        const bool compact = feed || operations || deauth_targets;
         lv_obj_set_y(row.box, (compact ? 36 : 21) + static_cast<int>(i) * (compact ? 21 : 25));
         lv_obj_set_height(row.box, compact ? 20 : 23);
         lv_obj_set_style_bg_color(row.box, !feed && index == selected ? colors.button : colors.surface, 0);
@@ -196,8 +202,8 @@ void WifiScanScreen::render() {
         lv_obj_add_flag(row.detail, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_y(row.name, 3);
         lv_obj_set_y(row.metric, 4);
-        const bool record = operations && index == (mode == 4 || pine_ops ? 3u : 2u);
-        const bool hunt_action = operations && index == (mode == 4 ? 4u : pine_ops ? 2u : 3u);
+        const bool record = operations && index == (mode == 4 ? 4u : pine_ops ? 3u : 3u);
+        const bool hunt_action = operations && index == (mode == 4 ? 5u : pine_ops ? 2u : 4u);
         const auto scope = mode == 4 || pine_ops ? platform::pcap::Scope::AccessPoint : platform::pcap::Scope::Station;
         const std::string target = pine_ops && pine_cursor < pineapples.size() ? pineapples[pine_cursor].mac :
             mode == 4 ? items[cursor].bssid :
@@ -220,12 +226,16 @@ void WifiScanScreen::render() {
             vm.screen_mac(pineapples[index].mac) : vm.screen_name(pineapples[index].ssid)) :
             pine_ops ? (index == 0 ? "Information" : index == 1 ? "Traffic filter" :
                          index == 2 ? "Fox hunt" : recording_target ? "Stop device recording" : "Record this device") :
+            deauth_targets ? (index < deauth_stations.size() ? vm.screen_mac(deauth_stations[index]) :
+                         index == deauth_stations.size() ? "Use selected stations" :
+                         index == deauth_stations.size() + 1 ? "All observed stations" : "Broadcast") :
             filter_list ? (index ? platform::wireless::frame_kind_label(kind) : "All frames") :
             station_list ? vm.screen_mac(station_client.mac) : operations ?
             (hunt_action ? "Fox hunt" : record ? recording_target ? (mode == 4 ? "Stop AP recording" : "Stop station recording") :
                                        (mode == 4 ? "Record this AP" : "Record this station") :
-             mode == 4 ? (index == 0 ? "Information" : index == 1 ? "Observed clients" : "Traffic filter") :
-                         (index == 0 ? "Information" : "Traffic filter")) :
+             mode == 4 ? (index == 0 ? "Information" : index == 1 ? "Observed clients" :
+                          index == 2 ? "Traffic filter" : "Deauthenticate") :
+                         (index == 0 ? "Information" : index == 1 ? "Traffic filter" : "Deauthenticate")) :
             client_list ? vm.screen_mac((*clients)[index].mac) : vm.screen_name(items[index].ssid);
         lv_label_set_text(row.name, name.c_str());
         lv_obj_set_style_text_color(row.name, pine_list ? frame_color(platform::wireless::FrameKind::Pineapple) :
@@ -234,12 +244,16 @@ void WifiScanScreen::render() {
             (pineapples[index].has_rssi ? std::to_string(pineapples[index].rssi) + "dBm" : "RSSI ?")) :
             pine_ops ? (index == 2 ? "SIGNAL" : index == 3 ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
                         index == 1 ? "LIVE" : "VIEW") :
+            deauth_targets ? (index < deauth_stations.size() ?
+                        (index < vm.deauth_selected().size() && vm.deauth_selected()[index] ? "ON" : "OFF") :
+                        index == deauth_stations.size() ? std::to_string(vm.deauth_selected_count()) + " SEL" :
+                        index == deauth_stations.size() + 1 ? std::to_string(deauth_stations.size()) + " STA" : "ALL") :
             filter_list ? (index ? (vm.raw_filter_mask() & platform::wireless::frame_kind_bit(kind) ? "ON" : "OFF") :
                                               (vm.raw_filter_mask() ? "OFF" : "ON")) :
             station_list ? std::to_string(station_client.frames) + " fr  " +
                 (station_client.has_rssi ? std::to_string(station_client.rssi) + "dBm" : "RSSI ?") :
             operations ? (hunt_action ? "SIGNAL" : record ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
-                                           name == "Traffic filter" ? "LIVE" : "VIEW") : client_list ?
+                                           name == "Traffic filter" ? "LIVE" : name == "Deauthenticate" ? "SELECT" : "VIEW") : client_list ?
             std::to_string((*clients)[index].frames) + " fr  " +
                 ((*clients)[index].has_rssi ? std::to_string((*clients)[index].rssi) + "dBm" : "RSSI ?") :
             "CH " + std::to_string(items[index].channel) + "  " +
@@ -248,7 +262,22 @@ void WifiScanScreen::render() {
         lv_obj_set_style_text_color(row.metric, recording_target ? colors.error : index == selected ? accent : colors.text_disabled, 0);
     }
     std::string message;
-    if (pine_info && pine_cursor < pineapples.size()) {
+    if (deauth_confirm && cursor < items.size()) {
+        const auto& ap = items[cursor];
+        const auto scope = vm.deauth_scope() == platform::wireless::DeauthScope::Broadcast ? "Broadcast" :
+            vm.deauth_scope() == platform::wireless::DeauthScope::AllStations ? "All observed" :
+            vm.deauth_plan().targets.size() == 1 ? vm.screen_mac(vm.deauth_plan().targets.front()) :
+            std::to_string(vm.deauth_plan().targets.size()) + " selected";
+        message = vm.screen_name(ap.ssid) + "  CH " + std::to_string(ap.channel) +
+            "\nScope  " + scope + "  •  3 rounds" +
+            "\nPMF  " + (ap.security_info.pmf.empty() ? "Unknown" : ap.security_info.pmf) +
+            "\n" + vm.deauth_message();
+    } else if (deauth_targets && cursor < items.size()) {
+        message = "Toggle stations or choose a scope";
+    } else if (deauth_ap) {
+        message = !vm.wifi_error().empty() ? vm.wifi_error() : items.empty() ?
+            "Listening for access points..." : "";
+    } else if (pine_info && pine_cursor < pineapples.size()) {
         const auto& item = pineapples[pine_cursor];
         message = vm.screen_name(item.ssid) + "\n" + vm.screen_mac(item.mac) + "\n" + item.vendor.substr(0, 40) +
             "\n" + item.evidence + "  |  " + item.security +
@@ -336,10 +365,13 @@ void WifiScanScreen::render() {
             "No access points found";
     }
     lv_obj_set_style_text_color(message_, colors.text, 0);
-    auto* message_font = assets().load_standard_font(feed || pine_info || mode == 1 ? 10 : 12);
+    auto* message_font = assets().load_standard_font(feed || pine_info || deauth_confirm || deauth_targets || mode == 1 ? 10 : 12);
     lv_obj_set_style_text_font(message_, message_font ? message_font : LV_FONT_DEFAULT, 0);
     lv_label_set_text(message_, message.c_str());
-    set_key_guide(pine_list ? "F/X Browse  Enter Actions  D Restart  Esc Back" :
+    set_key_guide(deauth_ap ? "F/X Browse  Enter Targets  Esc Back" :
+                  deauth_targets ? "F/X Browse  Enter Toggle/Choose  Esc AP" :
+                  deauth_confirm ? (vm.deauth_sent() ? "Enter Back  Esc Targets" : "Enter Send  Esc Cancel") :
+                  pine_list ? "F/X Browse  Enter Actions  D Restart  Esc Back" :
                   pine_ops ? "F/X Browse  Enter Open  Esc List" :
                   pine_info ? "Esc Actions  P PCAP" :
                   pine_feed ? "F/X Scroll  Esc Actions  P PCAP" :
