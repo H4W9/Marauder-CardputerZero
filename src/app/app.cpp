@@ -249,6 +249,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::CredentialImport) {
+                if (!view_model_.credential_import_busy()) view_model_.credential_import_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::BluetoothCapture &&
                 view_model_.bluetooth_view() != 0) {
                 view_model_.bluetooth_back();
@@ -405,6 +409,18 @@ private:
                     show_confirmation("Delete selected portal HTML?", "Enter  Delete", DialogAction::DeletePortal);
                 return true;
             }
+            return true;
+        }
+
+        if (view_model_.current_page() == model::AppPage::CredentialImport) {
+            if (view_model_.credential_import_busy()) return true;
+            if (action == NavigationAction::Previous) { view_model_.credential_import_move(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.credential_import_move(1); return true; }
+            if (key == LV_KEY_ENTER) { view_model_.credential_import_activate(); return true; }
+            if (action == NavigationAction::Back) { view_model_.credential_import_back(); return true; }
+            if (key == 'r' || key == 'R') { view_model_.refresh_credential_devices(); return true; }
+            if (key == 'i' || key == 'I') { view_model_.credential_import_selected(false); return true; }
+            if (key == 'a' || key == 'A') { view_model_.credential_import_selected(true); return true; }
             return true;
         }
 

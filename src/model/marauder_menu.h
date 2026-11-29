@@ -74,6 +74,7 @@ enum class MarauderMenuAction {
     WigleName,
     WigleToken,
     WdgKey,
+    ImportCredentials,
     CheckWigle,
     CheckWdg,
 };

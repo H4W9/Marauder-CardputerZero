@@ -154,6 +154,25 @@ public:
     std::size_t portal_import_total() const { return portal_import_total_; }
     lv_subject_t* portal_files_subject() { return portal_files_generation_.native(); }
 
+    enum class CredentialImportView { Devices, Fields };
+    void show_credential_import_page();
+    void refresh_credential_devices();
+    void credential_import_move(int direction);
+    void credential_import_activate();
+    void credential_import_back();
+    void credential_import_selected(bool all);
+    CredentialImportView credential_import_view() const { return credential_import_view_; }
+    const auto& credential_import_devices() const { return credential_import_devices_; }
+    const auto& credential_import_fields() const { return credential_import_fields_; }
+    const auto& credential_import_marked() const { return credential_import_marked_; }
+    std::size_t credential_import_cursor() const { return credential_import_cursor_; }
+    const std::string& credential_import_message() const { return credential_import_message_; }
+    bool credential_import_busy() const {
+        return credential_devices_job_.valid() || credential_mount_job_.valid() ||
+               credential_inspect_job_.valid() || credential_import_job_.valid();
+    }
+    lv_subject_t* credential_import_subject() { return credential_import_generation_.native(); }
+
     bool is_dark_mode() const;
     bool censor_enabled() const { return model_.censor_enabled(); }
     std::string screen_name(const std::string& value) const {
@@ -599,6 +618,21 @@ private:
     std::size_t portal_import_total_{};
     uint32_t portal_refresh_tick_{};
     void start_portal_listing();
+    reactive::IntSubject credential_import_generation_{0};
+    CredentialImportView credential_import_view_{CredentialImportView::Devices};
+    std::vector<platform::portal::UsbMount> credential_import_devices_;
+    std::array<platform::portal::CredentialFieldStatus, 3> credential_import_fields_{};
+    std::array<bool, 3> credential_import_marked_{};
+    std::size_t credential_import_cursor_{};
+    std::size_t credential_import_device_cursor_{};
+    std::uint32_t credential_import_found_mask_{};
+    std::uint32_t credential_import_pending_mask_{};
+    std::string credential_import_message_;
+    std::future<std::vector<platform::portal::UsbMount>> credential_devices_job_;
+    std::future<std::pair<platform::portal::Result, platform::portal::UsbMount>> credential_mount_job_;
+    std::future<platform::portal::CredentialInspectResult> credential_inspect_job_;
+    std::future<platform::portal::CredentialImportResult> credential_import_job_;
+    void start_credential_inspection();
     model::SystemInfoModel system_info_;
     platform::diagnostics::Snapshot diagnostics_snapshot_;
     std::vector<platform::wireless::AdapterInfo> adapters_;
