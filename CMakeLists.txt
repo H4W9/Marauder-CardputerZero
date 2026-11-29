@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.76 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.77 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -627,6 +627,9 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_executable(deauth_attack_test tests/deauth_attack_test.cpp src/platform/deauth_attack.cpp)
     target_include_directories(deauth_attack_test PRIVATE src/platform)
     add_test(NAME deauth_attack_test COMMAND deauth_attack_test)
+    add_executable(csa_attack_test tests/csa_attack_test.cpp src/platform/csa_attack.cpp src/platform/deauth_attack.cpp)
+    target_include_directories(csa_attack_test PRIVATE src/platform)
+    add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
     add_executable(wardrive_channels_test tests/wardrive_channels_test.cpp)
     target_include_directories(wardrive_channels_test PRIVATE src/platform)

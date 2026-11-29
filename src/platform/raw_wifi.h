@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 #include "wifi_security.h"
 
 namespace platform::wireless {
@@ -34,6 +35,7 @@ struct FrameObservation {
     std::string bssid;
     std::string client;
     std::string ssid;
+    std::string raw_ssid;
     std::string security;
     SecurityInfo security_info;
     int frequency_mhz{};
@@ -42,7 +44,32 @@ struct FrameObservation {
     bool has_rssi{};
     bool client_transmitted{};
     bool beacon{};
+    bool beacon_frame{};
+    bool hidden_ssid{};
+    uint16_t beacon_interval{100};
+    uint16_t capability{0x0031};
     EapolEvidence eapol;
+};
+
+struct ProbeRequestObservation {
+    std::string ssid;
+    std::string raw_ssid;
+    std::string station;
+    int frequency_mhz{};
+    int rssi{};
+    bool has_rssi{};
+    bool wildcard{};
+};
+
+struct ProbeRequestRecord {
+    std::string ssid;
+    std::string raw_ssid;
+    std::string last_station;
+    uint32_t requests{};
+    int frequency_mhz{};
+    int rssi{};
+    bool has_rssi{};
+    bool wildcard{};
 };
 
 struct FrameSummary {
@@ -58,6 +85,12 @@ struct FrameSummary {
 // Extract only the MAC header for the live, address-filtered frame feed.
 bool parse_frame_summary(const uint8_t* bytes, std::size_t size, FrameSummary& out);
 bool frame_matches_target(const FrameSummary& frame, std::string_view mac, int frequency_mhz);
+
+// Parse a probe request into the SSID inventory used by the future Karma workflow.
+bool parse_probe_request(const uint8_t* bytes, std::size_t size, ProbeRequestObservation& out);
+bool merge_probe_request(std::vector<ProbeRequestRecord>& records,
+                         const ProbeRequestObservation& observation,
+                         std::size_t limit = 256);
 
 // Parse only 802.11 header and management tags. Payload bytes are never retained.
 bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservation& out);

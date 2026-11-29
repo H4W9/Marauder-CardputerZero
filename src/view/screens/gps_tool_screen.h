@@ -22,6 +22,7 @@ private:
              *map_wifi_{}, *map_bluetooth_{}, *map_total_{};
     lv_obj_t *channels_{}, *channels_meta_{};
     std::array<ChannelRow, 5> channel_rows_{};
+    lv_obj_t *assignments_{}, *assignment_name_{}, *assignment_meta_{}, *assignment_channels_{};
     std::array<lv_obj_t*, 6> map_tiles_{};
     std::array<std::string, 6> map_tile_paths_{};
     double map_center_x_{}, map_center_y_{};

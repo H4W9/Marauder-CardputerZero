@@ -24,6 +24,9 @@ public:
     std::string stop();
     std::string tune(unsigned mhz);
     std::string deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds = 3);
+    std::string channel_switch(const std::string& bssid, const std::string& ssid,
+                               unsigned source_frequency_mhz, unsigned target_frequency_mhz,
+                               unsigned beacon_interval, unsigned capability, unsigned rounds = 3);
     int capture_socket();
 private:
     int channel_{-1}, child_{-1};

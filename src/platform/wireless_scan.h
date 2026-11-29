@@ -37,6 +37,10 @@ struct WifiNetwork {
     unsigned frames{};
     std::vector<Client> clients;
     bool channel_advertised{false};
+    bool beacon_ssid_hidden{};
+    uint16_t beacon_interval{100};
+    uint16_t capability{0x0031};
+    std::string raw_ssid;
 };
 
 struct WifiScanResult {

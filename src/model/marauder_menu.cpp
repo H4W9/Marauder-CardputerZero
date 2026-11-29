@@ -30,6 +30,8 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> wifi_discover = {
         {"Access Points", Color::Orange, Action::OpenWifiScan, Id::Main, false, true, RadioRequirement::Monitor},
+        {"Stations", Color::Cyan, Action::OpenStations, Id::Main, false, true},
+        {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true},
         {"Pineapple Detector", Color::Yellow, Action::OpenPineapple, Id::Main, false, true, RadioRequirement::Monitor},
     };
     static const std::vector<Item> wifi_monitor = {
@@ -38,6 +40,7 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> wifi_attacks = {
         {"Deauth", Color::Red, Action::OpenDeauth, Id::Main, false, true, RadioRequirement::Monitor},
+        {"Channel Switch", Color::Orange, Action::OpenChannelSwitch, Id::Main, false, true, RadioRequirement::Monitor},
         {"Beacon Spam", Color::Orange, Action::None, Id::Main, false, false},
         {"Evil Portal", Color::Magenta, Action::None, Id::Main, false, false},
     };

@@ -23,6 +23,7 @@
 #include "raw_wifi.h"
 #include "pineapple_wifi.h"
 #include "deauth_attack.h"
+#include "csa_attack.h"
 #include "remote_id_wifi.h"
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
@@ -58,6 +59,11 @@ public:
         int32_t latitude_e7{}, longitude_e7{};
         bool bluetooth{};
     };
+    struct WardriveRadioAssignment {
+        std::string interface_name;
+        std::string product;
+        std::vector<unsigned> frequencies;
+    };
     BaseViewModel();
     ~BaseViewModel();
 
@@ -79,7 +85,7 @@ public:
     std::string toggle_pcap_capture();
     std::string toggle_selected_pcap_capture();
     bool pcap_action_selected() const {
-        return (wifi_view_ == 4 && wifi_operation_index_ == 4) ||
+        return (wifi_view_ == 4 && wifi_operation_index_ == 5) ||
                (wifi_view_ == 5 && wifi_operation_index_ == 3) ||
                (wifi_view_ == 12 && pineapple_action_cursor_ == 3);
     }
@@ -228,6 +234,11 @@ public:
     void toggle_wardrive_view();
     void scroll_wardrive_channels(int direction);
     std::size_t wardrive_channel_offset() const { return wardrive_channel_offset_; }
+    std::vector<WardriveRadioAssignment> wardrive_radio_assignments() const;
+    void scroll_wardrive_assignment(int direction);
+    void scroll_wardrive_assignment_channels(int direction);
+    std::size_t wardrive_assignment_index() const;
+    std::size_t wardrive_assignment_channel_page() const;
     bool bluetooth_scanning() const { return bluetooth_session_.active(); }
     const std::string& gps_tool_message() const { return gps_tool_message_; }
     const std::string& gps_file_name() const { return gps_file_name_; }
@@ -339,6 +350,14 @@ public:
     const auto& deauth_message() const { return deauth_message_; }
     const auto& deauth_plan() const { return deauth_plan_; }
     bool deauth_sent() const { return deauth_sent_; }
+    size_t csa_cursor() const { return csa_cursor_; }
+    const auto& csa_selected() const { return csa_selected_; }
+    size_t csa_selected_count() const {
+        return static_cast<size_t>(std::count(csa_selected_.begin(), csa_selected_.end(), true));
+    }
+    const auto& csa_plan() const { return csa_plan_; }
+    const auto& csa_message() const { return csa_message_; }
+    bool csa_sent() const { return csa_sent_; }
     const auto& wifi_feed_frames() const { return wifi_feed_frames_; }
     size_t wifi_feed_offset() const { return wifi_feed_offset_; }
     uint64_t wifi_feed_count() const { return wifi_feed_count_; }
@@ -350,6 +369,8 @@ public:
     bool raw_auto_hop() const { return raw_auto_hop_; }
     const auto& station_refs() const { return station_refs_; }
     size_t station_cursor() const { return station_cursor_; }
+    const auto& probe_requests() const { return probe_requests_; }
+    size_t probe_request_cursor() const { return probe_request_cursor_; }
     uint32_t raw_filter_mask() const { return raw_filter_mask_; }
     size_t raw_filter_cursor() const { return raw_filter_cursor_; }
     uint64_t raw_displayed_count() const { return raw_displayed_count_; }
@@ -357,6 +378,8 @@ public:
     void toggle_raw_auto_hop();
     void step_raw_channel(int direction);
     void show_station_list();
+    void show_station_inventory_page();
+    void show_probe_requests_page();
     void show_raw_filters();
     const auto& wifi_feed_target() const { return wifi_feed_target_; }
     bool wifi_feed_station() const { return wifi_feed_station_; }
@@ -368,6 +391,7 @@ public:
     void advance_wifi_info_tab();
     bool system_details_open() const { return system_info_.details_expanded(); }
     void start_wifi_scan(bool clear_results = false);
+    void restart_wifi_scan();
     void previous_wifi_scan_page();
     void next_wifi_scan_page();
     void toggle_wifi_scan_details();
@@ -390,9 +414,14 @@ private:
     void open_deauth_targets();
     void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
     void execute_deauth();
+    void show_csa_page();
+    void prepare_csa(bool all_observed);
+    void prepare_csa_target();
+    void execute_csa();
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
     void finish_wifi_scan_if_ready();
+    bool resume_wifi_capture_for_target(int return_view);
     bool begin_wifi_fox_hunt(bool station);
     bool begin_pineapple_fox_hunt();
     void begin_remote_fox_hunt();
@@ -450,6 +479,10 @@ private:
     std::unordered_set<std::string> wardrive_plotted_;
     unsigned wardrive_view_{};
     std::size_t wardrive_channel_offset_{};
+    std::size_t wardrive_assignment_index_{};
+    std::size_t wardrive_assignment_channel_page_{};
+    mutable std::mutex wardrive_plan_mutex_;
+    std::vector<WardriveRadioAssignment> wardrive_radio_assignments_;
     std::string gps_id_, radio_session_;
     platform::gps::Log gps_log_;
     GpsTool gps_tool_{GpsTool::Info};
@@ -544,6 +577,13 @@ private:
     bool deauth_sent_{};
     bool deauth_entry_{};
     bool deauth_from_station_{};
+    std::size_t csa_cursor_{};
+    std::vector<bool> csa_selected_;
+    platform::wireless::CsaPlan csa_plan_;
+    std::string csa_message_;
+    bool csa_sent_{};
+    bool csa_entry_{};
+    bool csa_from_operations_{};
     std::string wifi_feed_target_;
     bool wifi_feed_station_{};
     std::deque<platform::wireless::FrameSummary> wifi_feed_frames_;
@@ -575,8 +615,11 @@ private:
     std::string fox_label_, fox_vendor_;
     uint32_t fox_ui_tick_{};
     bool station_from_global_{};
+    bool station_inventory_entry_{};
     std::vector<std::pair<size_t, size_t>> station_refs_;
     size_t station_cursor_{};
+    std::vector<platform::wireless::ProbeRequestRecord> probe_requests_;
+    size_t probe_request_cursor_{};
     uint32_t raw_filter_mask_{};
     size_t raw_filter_cursor_{};
     uint64_t raw_displayed_count_{};
@@ -588,6 +631,7 @@ private:
     std::vector<platform::wireless::FrameSummary> incoming_summaries_;
     std::vector<platform::remote_id::Packet> incoming_remote_;
     std::vector<platform::wireless::PineappleObservation> incoming_pineapple_;
+    std::vector<platform::wireless::ProbeRequestObservation> incoming_probe_requests_;
     std::thread wifi_scan_thread_;
     std::vector<unsigned> wifi_frequencies_;
     std::future<std::string> wifi_hop_job_;

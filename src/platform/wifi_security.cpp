@@ -272,7 +272,7 @@ SecurityInfo interpret_security(bool privacy, const uint8_t* ies, std::size_t le
         }
     }
     if (rsnxe) {
-        if (!rsnxe_length || (rsnxe[0] & 0x0f) + 1 != rsnxe_length) info.rsnxe = "Malformed RSNXE";
+        if (!rsnxe_length || static_cast<std::size_t>((rsnxe[0] & 0x0f) + 1) != rsnxe_length) info.rsnxe = "Malformed RSNXE";
         else {
             const bool h2e = (rsnxe[0] & 0x20) != 0;
             const bool pk = (rsnxe[0] & 0x40) != 0;

@@ -200,6 +200,8 @@ platform::MonitorSession& BaseViewModel::monitor_session_for(const std::string& 
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    deauth_entry_ = false;
+    csa_entry_ = false;
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     gps_log_.stop();
@@ -225,7 +227,9 @@ void BaseViewModel::show_adapters_page() {
     publish_navigation();
 }
 void BaseViewModel::show_wifi_scan_page() {
+    station_inventory_entry_ = false;
     deauth_entry_ = false;
+    csa_entry_ = false;
     raw_session_ = false;
     remote_session_ = false;
     pineapple_session_ = false;
@@ -234,6 +238,7 @@ void BaseViewModel::show_wifi_scan_page() {
     if (!wifi_scan_running_) start_wifi_scan();
 }
 void BaseViewModel::show_deauth_page() {
+    csa_entry_ = false;
     raw_session_ = false;
     remote_session_ = false;
     pineapple_session_ = false;
@@ -332,8 +337,124 @@ void BaseViewModel::execute_deauth() {
     publish_wifi_scan();
 }
 
-void BaseViewModel::show_raw_capture_page() {
+
+void BaseViewModel::show_csa_page() {
     deauth_entry_ = false;
+    csa_entry_ = false;
+    raw_session_ = false;
+    remote_session_ = false;
+    pineapple_session_ = false;
+    csa_entry_ = true;
+    csa_from_operations_ = false;
+    csa_cursor_ = 0;
+    csa_selected_.assign(wifi_networks_.size(), false);
+    csa_plan_ = {};
+    csa_sent_ = false;
+    wifi_scan_error_.clear();
+    csa_message_ = wifi_networks_.empty() ? "Listening for access points..." :
+                                             "Select access points or choose all observed";
+    wifi_view_ = 19;
+    wifi_scan_details_expanded_ = true;
+    model_.set_current_page(model::AppPage::WifiScan);
+    publish_navigation();
+    if (platform::wireless::should_start_deauth_discovery(wifi_scan_running_, wifi_networks_.empty()))
+        start_wifi_scan(true);
+}
+
+void BaseViewModel::prepare_csa(bool all_observed) {
+    std::vector<platform::wireless::CsaCandidate> candidates;
+    candidates.reserve(wifi_networks_.size());
+    for (const auto& ap : wifi_networks_) {
+        candidates.push_back({ap.bssid, ap.beacon_ssid_hidden ? "" :
+                              ap.raw_ssid.empty() && ap.ssid != "[hidden/unknown]" ? ap.ssid : ap.raw_ssid,
+                              static_cast<unsigned>(std::max(0, ap.frequency_mhz)),
+                              static_cast<unsigned>(std::max(0, ap.channel)),
+                              ap.beacon_interval, ap.capability});
+    }
+    csa_plan_ = platform::wireless::build_csa_plan(candidates, csa_selected_, all_observed,
+                                                    wifi_frequencies_, lv_tick_get(), 16);
+    csa_sent_ = false;
+    if (!csa_plan_.error.empty()) { csa_message_ = csa_plan_.error; publish_wifi_scan(); return; }
+    if (wifi_scan_running_) stop_wifi_capture();
+    csa_cursor_ = 0;
+    csa_message_ = "Authorized networks only. Enter sends 3 bounded rounds; delivery is unverified.";
+    wifi_view_ = 20;
+    wifi_scan_details_expanded_ = true;
+    publish_wifi_scan();
+}
+
+void BaseViewModel::prepare_csa_target() {
+    if (wifi_scan_detail_index_ >= wifi_networks_.size()) return;
+    csa_selected_.assign(wifi_networks_.size(), false);
+    csa_selected_[wifi_scan_detail_index_] = true;
+    csa_from_operations_ = true;
+    prepare_csa(false);
+    if (!csa_plan_.error.empty()) {
+        wifi_scan_error_ = csa_plan_.error;
+        csa_from_operations_ = false;
+    } else {
+        wifi_scan_error_.clear();
+    }
+}
+
+void BaseViewModel::execute_csa() {
+    if (csa_sent_) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
+    if (csa_plan_.targets.empty()) return;
+    auto& session = monitor_session_for(model_.selected_adapter_id());
+    const auto pinned = pcap_pinned_frequency();
+    if (pinned && std::any_of(csa_plan_.targets.begin(), csa_plan_.targets.end(),
+                              [&](const auto& target) { return target.frequency_mhz != pinned; })) {
+        csa_message_ = "Stop target PCAP to change channel"; publish_wifi_scan(); return;
+    }
+    unsigned sent{};
+    for (const auto& target : csa_plan_.targets) {
+        const auto tuned = session.tune(target.frequency_mhz);
+        if (tuned != "OK") {
+            if (sent) { csa_sent_ = true; csa_message_ = "Partial: kernel accepted " +
+                std::to_string(sent) + " frames before " + tuned + "; exit monitor session to retry"; }
+            else csa_message_ = tuned;
+            publish_wifi_scan(); return;
+        }
+        wifi_tuned_frequency_ = target.frequency_mhz;
+        const auto reply = session.channel_switch(target.bssid, target.ssid, target.frequency_mhz,
+                                                  target.target_frequency_mhz, target.beacon_interval,
+                                                  target.capability, 3);
+        unsigned accepted{};
+        const bool partial = reply.rfind("PARTIAL ", 0) == 0;
+        bool valid = partial || reply.rfind("SENT ", 0) == 0;
+        if (valid) {
+            const auto prefix = partial ? 8u : 5u;
+            try {
+                std::size_t consumed{};
+                accepted = static_cast<unsigned>(std::stoul(reply.substr(prefix), &consumed));
+                valid = consumed == reply.size() - prefix && accepted <= 6 && (partial ? accepted < 6 : accepted == 6);
+            } catch (const std::exception&) { valid = false; }
+        }
+        if (partial && valid) {
+            sent += accepted; csa_sent_ = true;
+            csa_message_ = "Partial: kernel accepted " + std::to_string(sent) +
+                " frames; exit monitor session to retry";
+            publish_wifi_scan(); return;
+        }
+        if (!valid) {
+            csa_sent_ = true;
+            csa_message_ = sent ? "Partial: kernel accepted " + std::to_string(sent) +
+                " frames before " + reply + "; exit monitor session to retry" :
+                reply + "; exit monitor session to retry";
+            publish_wifi_scan(); return;
+        }
+        sent += accepted;
+    }
+    csa_sent_ = true;
+    csa_message_ = "Kernel accepted " + std::to_string(sent) +
+                   " CSA beacons; over-air delivery unverified";
+    publish_wifi_scan();
+}
+
+void BaseViewModel::show_raw_capture_page() {
+    station_inventory_entry_ = false;
+    deauth_entry_ = false;
+    csa_entry_ = false;
     raw_session_ = true;
     remote_session_ = false;
     pineapple_session_ = false;
@@ -699,7 +820,9 @@ void BaseViewModel::delete_map_pack(unsigned index) {
     map_generation_.set(map_generation_.value() + 1);
 }
 void BaseViewModel::show_pineapple_page() {
+    station_inventory_entry_ = false;
     deauth_entry_ = false;
+    csa_entry_ = false;
     raw_session_ = false;
     remote_session_ = false;
     pineapple_session_ = true;
@@ -708,7 +831,10 @@ void BaseViewModel::show_pineapple_page() {
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
     if (wifi_scan_running_) stop_wifi_capture();
-    start_wifi_scan(true);
+    // Raw collection may already have built candidates. Preserve that static list;
+    // D/Restart remains the explicit way to clear it and begin fresh detection.
+    if (pineapple_items_.empty()) start_wifi_scan();
+    else publish_wifi_scan();
 }
 void BaseViewModel::show_gps_tool(GpsTool tool) {
     bluetooth_session_.stop();
@@ -720,6 +846,8 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
     wardrive_plotted_.clear();
     wardrive_view_ = 0;
     wardrive_channel_offset_ = 0;
+    wardrive_assignment_index_ = 0;
+    wardrive_assignment_channel_page_ = 0;
     gps_log_.reset();
     stop_wifi_capture();
     gps_tool_ = tool;
@@ -852,7 +980,8 @@ void BaseViewModel::add_wardrive_map_point(bool bluetooth, const std::string& ad
 }
 void BaseViewModel::toggle_wardrive_view() {
     if (gps_tool_ != GpsTool::Wardrive) return;
-    wardrive_view_ = (wardrive_view_ + 1) % 3;
+    wardrive_view_ = (wardrive_view_ + 1) % 4;
+    if (wardrive_view_ == 3) wardrive_assignment_channel_page_ = 0;
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::scroll_wardrive_channels(int direction) {
@@ -861,6 +990,50 @@ void BaseViewModel::scroll_wardrive_channels(int direction) {
     const auto maximum = count > 5 ? count - 5 : 0;
     if (direction > 0 && wardrive_channel_offset_ < maximum) ++wardrive_channel_offset_;
     else if (direction < 0 && wardrive_channel_offset_) --wardrive_channel_offset_;
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radio_assignments() const {
+    std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+    return wardrive_radio_assignments_;
+}
+std::size_t BaseViewModel::wardrive_assignment_index() const {
+    const auto assignments = wardrive_radio_assignments();
+    return assignments.empty() ? 0 : std::min(wardrive_assignment_index_, assignments.size() - 1);
+}
+std::size_t BaseViewModel::wardrive_assignment_channel_page() const {
+    const auto assignments = wardrive_radio_assignments();
+    if (assignments.empty()) return 0;
+    const auto index = std::min(wardrive_assignment_index_, assignments.size() - 1);
+    auto frequencies = assignments[index].frequencies;
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    const auto pages = std::max<std::size_t>(1, (frequencies.size() + 2) / 3);
+    return std::min(wardrive_assignment_channel_page_, pages - 1);
+}
+void BaseViewModel::scroll_wardrive_assignment(int direction) {
+    if (gps_tool_ != GpsTool::Wardrive || wardrive_view_ != 3 || !direction) return;
+    const auto count = wardrive_radio_assignments().size();
+    if (!count) wardrive_assignment_index_ = 0;
+    else {
+        const auto current = std::min(wardrive_assignment_index_, count - 1);
+        wardrive_assignment_index_ = direction < 0 ? (current + count - 1) % count :
+                                                     (current + 1) % count;
+    }
+    wardrive_assignment_channel_page_ = 0;
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+void BaseViewModel::scroll_wardrive_assignment_channels(int direction) {
+    if (gps_tool_ != GpsTool::Wardrive || wardrive_view_ != 3 || !direction) return;
+    const auto assignments = wardrive_radio_assignments();
+    if (assignments.empty()) { wardrive_assignment_channel_page_ = 0; return; }
+    const auto index = std::min(wardrive_assignment_index_, assignments.size() - 1);
+    auto frequencies = assignments[index].frequencies;
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    const auto pages = std::max<std::size_t>(1, (frequencies.size() + 2) / 3);
+    const auto current = std::min(wardrive_assignment_channel_page_, pages - 1);
+    wardrive_assignment_channel_page_ = direction < 0 ?
+        (current + pages - 1) % pages : (current + 1) % pages;
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::remote_move(int direction) {
@@ -1331,8 +1504,17 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenWifiScan:
             show_wifi_scan_page();
             break;
+        case model::MarauderMenuAction::OpenStations:
+            show_station_inventory_page();
+            break;
+        case model::MarauderMenuAction::OpenProbeRequests:
+            show_probe_requests_page();
+            break;
         case model::MarauderMenuAction::OpenDeauth:
             show_deauth_page();
+            break;
+        case model::MarauderMenuAction::OpenChannelSwitch:
+            show_csa_page();
             break;
         case model::MarauderMenuAction::OpenRawCapture:
             show_raw_capture_page();
@@ -1660,6 +1842,9 @@ void BaseViewModel::select_highlighted_adapter() {
     if (changed) {
         wifi_networks_.clear();
         station_refs_.clear();
+        probe_requests_.clear();
+        pineapple_items_.clear();
+        pineapple_tracker_.clear();
         wifi_scan_interface_.clear();
         wifi_scan_error_.clear();
         wifi_scan_detail_index_ = 0;
@@ -1683,6 +1868,12 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         station_refs_.clear();
     }
     wifi_scan_error_.clear();
+    {
+        std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+        wardrive_radio_assignments_.clear();
+    }
+    wardrive_assignment_index_ = 0;
+    wardrive_assignment_channel_page_ = 0;
     wifi_list_builder_ = true;
     wifi_capture_stop_ = false;
     wifi_capture_failed_ = false;
@@ -1716,6 +1907,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     using Clock = std::chrono::steady_clock;
     struct Radio {
         std::string id;
+        std::string interface_name;
+        std::string product;
         std::unique_ptr<platform::MonitorSession> lease;
         platform::MonitorSession* session{};
         int capture{-1};
@@ -1741,6 +1934,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (phys.count(phy)) continue;
         Radio radio;
         radio.id = adapter.stable_id;
+        radio.interface_name = adapter.interface_name;
+        radio.product = adapter.display_name() == adapter.interface_name ? "" : adapter.display_name();
         if (const auto active = active_sessions.find(adapter.stable_id); active != active_sessions.end())
             radio.session = active->second;
         else {
@@ -1775,6 +1970,17 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             radio.channels = radio.capture >= 0 ? plans[index++].channels : std::vector<unsigned>{};
             radio.next_channel = 0;
             radio.next_tune = {};
+        }
+        std::vector<WardriveRadioAssignment> assignments;
+        assignments.reserve(plans.size());
+        index = 0;
+        for (const auto& radio : radios) {
+            if (radio.capture < 0) continue;
+            assignments.push_back({radio.interface_name, radio.product, plans[index++].channels});
+        }
+        {
+            std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+            wardrive_radio_assignments_ = std::move(assignments);
         }
         wardrive_active_radios_ = static_cast<unsigned>(plans.size());
     };
@@ -1824,6 +2030,10 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (lost_radio) rebuild_plan();
     }
     for (auto& radio : radios) if (radio.capture >= 0) close(radio.capture);
+    {
+        std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+        wardrive_radio_assignments_.clear();
+    }
     wardrive_active_radios_ = 0;
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #else
@@ -1865,17 +2075,24 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
     if (clear_results || !same_interface) {
         wifi_networks_.clear();
         station_refs_.clear();
+        probe_requests_.clear();
         pineapple_items_.clear();
         pineapple_tracker_.clear();
+        csa_selected_.clear();
+        csa_plan_ = {};
+        csa_cursor_ = 0;
+        if (csa_entry_) csa_message_ = "Listening for access points...";
     }
     wifi_scan_detail_index_ = 0;
     wifi_client_index_ = 0;
     station_cursor_ = 0;
+    probe_request_cursor_ = 0;
     pineapple_cursor_ = 0;
     pineapple_action_cursor_ = 0;
     station_from_global_ = false;
-    wifi_view_ = raw_session_ ? 7 : pineapple_session_ ? 11 : deauth_entry_ ? 16 : 0;
-    wifi_scan_details_expanded_ = raw_session_ || pineapple_session_ || deauth_entry_;
+    station_inventory_entry_ = false;
+    wifi_view_ = raw_session_ ? 7 : pineapple_session_ ? 11 : csa_entry_ ? 19 : deauth_entry_ ? 16 : 0;
+    wifi_scan_details_expanded_ = raw_session_ || pineapple_session_ || deauth_entry_ || csa_entry_;
     wifi_list_builder_ = !raw_session_ && !remote_session_ && !pineapple_session_;
     wifi_info_tab_ = 0;
     wifi_feed_frames_.clear();
@@ -1926,14 +2143,17 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
                     summary.kind == platform::wireless::FrameKind::RemoteId &&
                     platform::remote_id::decode_monitor_frame(bytes, static_cast<size_t>(count), remote_packet);
                 platform::wireless::PineappleObservation pineapple;
-                const bool has_pineapple = pineapple_mode ?
-                    platform::wireless::inspect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple) :
-                    raw_mode && has_summary && summary.kind == platform::wireless::FrameKind::Pineapple &&
-                    platform::wireless::detect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple);
+                // Feed every raw beacon through the behavior tracker so candidates that
+                // emerge only after several distinct SSIDs are retained too.
+                const bool has_pineapple = (pineapple_mode || raw_mode) &&
+                    platform::wireless::inspect_pineapple_beacon(bytes, static_cast<size_t>(count), pineapple);
+                platform::wireless::ProbeRequestObservation probe_request;
+                const bool has_probe_request = raw_mode && wifi_list_builder_ &&
+                    platform::wireless::parse_probe_request(bytes, static_cast<size_t>(count), probe_request);
                 const bool has_observation = wifi_list_builder_ &&
                     platform::wireless::parse_monitor_frame(bytes, static_cast<size_t>(count), observation);
                 if (raw_mode && !has_summary) summary.type = "Unparsed";
-                if (!raw_mode && !has_summary && !has_observation && !has_pineapple) continue;
+                if (!raw_mode && !has_summary && !has_observation && !has_pineapple && !has_probe_request) continue;
                 std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
                 if (has_observation && wifi_list_builder_ && incoming_frames_.size() < 1024)
                     incoming_frames_.push_back(std::move(observation));
@@ -1941,6 +2161,8 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
                 if (has_remote && incoming_remote_.size() < 128) incoming_remote_.push_back(std::move(remote_packet));
                 if (has_pineapple && incoming_pineapple_.size() < 256)
                     incoming_pineapple_.push_back(std::move(pineapple));
+                if (has_probe_request && wifi_list_builder_ && incoming_probe_requests_.size() < 1024)
+                    incoming_probe_requests_.push_back(std::move(probe_request));
             }
             if (!wifi_capture_stop_) wifi_capture_failed_ = true;
             close(capture);
@@ -1957,6 +2179,17 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
     publish_wifi_scan();
 }
 
+void BaseViewModel::restart_wifi_scan() {
+    if (pineapple_session_ && wifi_view_ == 11) {
+        pineapple_items_.clear();
+        pineapple_tracker_.clear();
+        pineapple_cursor_ = 0;
+        start_wifi_scan(false);
+        return;
+    }
+    start_wifi_scan(true);
+}
+
 void BaseViewModel::stop_wifi_capture() {
     wifi_capture_stop_ = true;
     if (wifi_scan_thread_.joinable()) wifi_scan_thread_.join();
@@ -1967,17 +2200,10 @@ void BaseViewModel::stop_wifi_capture() {
     wifi_scan_running_ = false;
     wardrive_active_radios_ = 0;
     wardrive_tuned_frequency_ = 0;
-    std::vector<platform::remote_id::Packet> remote;
-    std::vector<platform::wireless::PineappleObservation> pineapple;
-    {
-        std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
-        incoming_frames_.clear();
-        incoming_summaries_.clear();
-        remote.swap(incoming_remote_);
-        pineapple.swap(incoming_pineapple_);
-    }
-    if (!remote.empty()) finish_remote_observations(remote);
-    if (!pineapple.empty()) finish_pineapple_observations(pineapple);
+    // Drain the final producer batch before presenting any retained inventory.
+    // This preserves APs, stations, probe requests, Remote ID, and Pineapple clues
+    // captured between the last UI timer tick and thread shutdown.
+    finish_wifi_scan_if_ready();
     fox_hunt_.reset();
     fox_target_ = FoxTarget::None;
 }
@@ -2001,7 +2227,7 @@ void BaseViewModel::advance_wifi_channel() {
     const bool raw_browsing = raw_session_ && (wifi_view_ == 0 || wifi_view_ == 7 ||
                                                  wifi_view_ == 8 || wifi_view_ == 9);
     const bool hopping = wardrive_session_ || (remote_session_ && remote_view_ != 3) ||
-                         (!raw_session_ && !pineapple_session_ && (wifi_view_ == 0 || wifi_view_ == 16)) ||
+                         (!raw_session_ && !pineapple_session_ && (wifi_view_ == 0 || wifi_view_ == 16 || wifi_view_ == 19)) ||
                          (pineapple_session_ && wifi_view_ == 11) ||
                          (raw_browsing && raw_auto_hop_);
     if (!pinned && wifi_hop_tick_ && lv_tick_elaps(wifi_hop_tick_) < 650 && hopping) return;
@@ -2031,6 +2257,9 @@ void BaseViewModel::advance_wifi_channel() {
 }
 
 void BaseViewModel::previous_wifi_scan_page() {
+    if (wifi_view_ == 21) { if (probe_request_cursor_) --probe_request_cursor_; publish_wifi_scan(); return; }
+    if (wifi_view_ == 19) { if (csa_cursor_) --csa_cursor_; publish_wifi_scan(); return; }
+    if (wifi_view_ == 20) { if (csa_cursor_) --csa_cursor_; publish_wifi_scan(); return; }
     if (wifi_view_ == 17) { if (deauth_target_cursor_) --deauth_target_cursor_; publish_wifi_scan(); return; }
     if (wifi_view_ == 18) return;
     if (wifi_view_ == 11) { if (pineapple_cursor_) --pineapple_cursor_; publish_wifi_scan(); return; }
@@ -2049,6 +2278,19 @@ void BaseViewModel::previous_wifi_scan_page() {
 }
 
 void BaseViewModel::next_wifi_scan_page() {
+    if (wifi_view_ == 21) {
+        if (probe_request_cursor_ + 1 < probe_requests_.size()) ++probe_request_cursor_;
+        publish_wifi_scan(); return;
+    }
+    if (wifi_view_ == 19) {
+        const auto count = wifi_networks_.size() + 2;
+        if (csa_cursor_ + 1 < count) ++csa_cursor_;
+        publish_wifi_scan(); return;
+    }
+    if (wifi_view_ == 20) {
+        if (csa_cursor_ + 1 < csa_plan_.targets.size()) ++csa_cursor_;
+        publish_wifi_scan(); return;
+    }
     if (wifi_view_ == 17) {
         const auto count = deauth_station_macs_.size() + 3;
         if (deauth_target_cursor_ + 1 < count) ++deauth_target_cursor_;
@@ -2065,7 +2307,7 @@ void BaseViewModel::next_wifi_scan_page() {
     if (wifi_view_ == 7) { if (raw_feed_offset_) --raw_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 6) { if (wifi_feed_offset_) --wifi_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 4 || wifi_view_ == 5) {
-        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 6u : 5u)) ++wifi_operation_index_;
+        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 7u : 5u)) ++wifi_operation_index_;
         publish_wifi_scan(); return;
     }
     auto& index = wifi_view_ == 2 || wifi_view_ == 3 ? wifi_client_index_ : wifi_scan_detail_index_;
@@ -2075,7 +2317,55 @@ void BaseViewModel::next_wifi_scan_page() {
     publish_wifi_scan();
 }
 
+bool BaseViewModel::resume_wifi_capture_for_target(int return_view) {
+    if (wifi_scan_running_) return true;
+    const auto detail = wifi_scan_detail_index_;
+    const auto client = wifi_client_index_;
+    const auto operation = wifi_operation_index_;
+    const auto pineapple = pineapple_cursor_;
+    const auto pineapple_action = pineapple_action_cursor_;
+    const bool from_global = station_from_global_;
+    const bool station_entry = station_inventory_entry_;
+    start_wifi_scan(false);
+    if ((return_view == 4 || return_view == 5) && detail >= wifi_networks_.size()) {
+        wifi_scan_error_ = "Target inventory changed";
+        wifi_view_ = 0; wifi_scan_details_expanded_ = false;
+        return false;
+    }
+    if (return_view == 5 && client >= wifi_networks_[detail].clients.size()) {
+        wifi_scan_error_ = "Station inventory changed";
+        wifi_view_ = 0; wifi_scan_details_expanded_ = false;
+        return false;
+    }
+    if (return_view == 12 && pineapple >= pineapple_items_.size()) {
+        wifi_scan_error_ = "Candidate inventory changed";
+        wifi_view_ = 11; wifi_scan_details_expanded_ = true;
+        return false;
+    }
+    wifi_scan_detail_index_ = detail;
+    wifi_client_index_ = client;
+    wifi_operation_index_ = operation;
+    pineapple_cursor_ = pineapple;
+    pineapple_action_cursor_ = pineapple_action;
+    station_from_global_ = from_global;
+    station_inventory_entry_ = station_entry;
+    wifi_view_ = return_view;
+    wifi_scan_details_expanded_ = true;
+    return wifi_scan_running_;
+}
+
 void BaseViewModel::toggle_wifi_scan_details() {
+    if (wifi_view_ == 19) {
+        if (csa_selected_.size() < wifi_networks_.size()) csa_selected_.resize(wifi_networks_.size(), false);
+        if (csa_cursor_ == 0) prepare_csa(false);
+        else if (csa_cursor_ == 1) prepare_csa(true);
+        else {
+            const auto index = csa_cursor_ - 2;
+            if (index < csa_selected_.size()) csa_selected_[index] = !csa_selected_[index];
+        }
+        publish_wifi_scan(); return;
+    }
+    if (wifi_view_ == 20) { execute_csa(); return; }
     if (wifi_view_ == 16) { if (!wifi_networks_.empty()) open_deauth_targets(); publish_wifi_scan(); return; }
     if (wifi_view_ == 17) {
         if (wifi_scan_detail_index_ >= wifi_networks_.size()) return;
@@ -2094,6 +2384,8 @@ void BaseViewModel::toggle_wifi_scan_details() {
     }
     if (wifi_view_ == 12) {
         if (pineapple_cursor_ >= pineapple_items_.size()) return;
+        if ((pineapple_action_cursor_ == 1 || pineapple_action_cursor_ == 2) &&
+            !resume_wifi_capture_for_target(12)) { publish_wifi_scan(); return; }
         const auto& item = pineapple_items_[pineapple_cursor_];
         if (pineapple_action_cursor_ == 0) wifi_view_ = 13;
         else if (pineapple_action_cursor_ == 1) {
@@ -2132,6 +2424,8 @@ void BaseViewModel::toggle_wifi_scan_details() {
     if (wifi_networks_.empty()) return;
     if (wifi_view_ == 0) { wifi_view_ = 4; wifi_operation_index_ = 0; }
     else if (wifi_view_ == 4) {
+        if ((wifi_operation_index_ == 2 || wifi_operation_index_ == 6) &&
+            !resume_wifi_capture_for_target(4)) { publish_wifi_scan(); return; }
         if (wifi_operation_index_ == 0) { wifi_view_ = 1; wifi_info_tab_ = 0; }
         else if (wifi_operation_index_ == 1) { wifi_view_ = 2; wifi_client_index_ = 0; }
         else if (wifi_operation_index_ == 2) {
@@ -2152,11 +2446,14 @@ void BaseViewModel::toggle_wifi_scan_details() {
             wifi_view_ = 6;
         }
         else if (wifi_operation_index_ == 3) open_deauth_targets();
-        else if (wifi_operation_index_ == 5) begin_wifi_fox_hunt(false);
+        else if (wifi_operation_index_ == 4) prepare_csa_target();
+        else if (wifi_operation_index_ == 6) begin_wifi_fox_hunt(false);
     } else if (wifi_view_ == 2 && !wifi_networks_[wifi_scan_detail_index_].clients.empty()) {
         station_from_global_ = false;
         wifi_view_ = 5; wifi_operation_index_ = 0;
     } else if (wifi_view_ == 5) {
+        if ((wifi_operation_index_ == 1 || wifi_operation_index_ == 4) &&
+            !resume_wifi_capture_for_target(5)) { publish_wifi_scan(); return; }
         if (wifi_operation_index_ == 0) wifi_view_ = 3;
         else if (wifi_operation_index_ == 1) {
             const auto mhz = wifi_networks_[wifi_scan_detail_index_].frequency_mhz;
@@ -2185,6 +2482,9 @@ void BaseViewModel::toggle_wifi_scan_details() {
 }
 
 void BaseViewModel::wifi_back() {
+    if (wifi_view_ == 21 || (wifi_view_ == 8 && station_inventory_entry_)) { show_dashboard_page(); return; }
+    if (wifi_view_ == 19) { show_dashboard_page(); return; }
+    if (wifi_view_ == 20) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
     if (wifi_view_ == 16) { show_dashboard_page(); return; }
     if (wifi_view_ == 17) { wifi_view_ = deauth_entry_ ? 16 : 4; publish_wifi_scan(); return; }
     if (wifi_view_ == 18) { wifi_view_ = deauth_from_station_ ? 5 : 17; publish_wifi_scan(); return; }
@@ -2268,6 +2568,7 @@ void BaseViewModel::toggle_list_builder() {
     if (!wifi_list_builder_) {
         std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
         incoming_frames_.clear();
+        incoming_probe_requests_.clear();
     }
     publish_wifi_scan();
 }
@@ -2305,9 +2606,28 @@ void BaseViewModel::step_raw_channel(int direction) {
 }
 void BaseViewModel::show_station_list() {
     if (!raw_session_ || wifi_view_ != 7) return;
+    station_inventory_entry_ = false;
     wifi_view_ = 8;
     wifi_scan_details_expanded_ = true;
     publish_wifi_scan();
+}
+void BaseViewModel::show_station_inventory_page() {
+    if (wifi_scan_running_) stop_wifi_capture();
+    deauth_entry_ = false; csa_entry_ = false; raw_session_ = false;
+    remote_session_ = false; pineapple_session_ = false;
+    station_inventory_entry_ = true; station_cursor_ = 0; station_from_global_ = false;
+    wifi_view_ = 8; wifi_scan_details_expanded_ = true;
+    model_.set_current_page(model::AppPage::WifiScan);
+    publish_navigation(); publish_wifi_scan();
+}
+void BaseViewModel::show_probe_requests_page() {
+    if (wifi_scan_running_) stop_wifi_capture();
+    deauth_entry_ = false; csa_entry_ = false; raw_session_ = false;
+    remote_session_ = false; pineapple_session_ = false;
+    station_inventory_entry_ = false; probe_request_cursor_ = 0;
+    wifi_view_ = 21; wifi_scan_details_expanded_ = true;
+    model_.set_current_page(model::AppPage::WifiScan);
+    publish_navigation(); publish_wifi_scan();
 }
 void BaseViewModel::show_raw_filters() {
     if (!raw_session_ || !wifi_scan_running_) return;
@@ -2493,12 +2813,14 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
     std::vector<platform::wireless::FrameSummary> summaries;
     std::vector<platform::remote_id::Packet> remote;
     std::vector<platform::wireless::PineappleObservation> pineapple;
+    std::vector<platform::wireless::ProbeRequestObservation> probe_requests;
     {
         std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
         incoming.swap(incoming_frames_);
         summaries.swap(incoming_summaries_);
         remote.swap(incoming_remote_);
         pineapple.swap(incoming_pineapple_);
+        probe_requests.swap(incoming_probe_requests_);
     }
     const auto now = lv_tick_get();
     if ((fox_target_ == FoxTarget::AccessPoint || fox_target_ == FoxTarget::Station ||
@@ -2510,10 +2832,15 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
     }
     if (raw_session_ || remote_session_) finish_remote_observations(remote);
     if (!pineapple.empty()) finish_pineapple_observations(pineapple);
+    for (const auto& request : probe_requests)
+        platform::wireless::merge_probe_request(probe_requests_, request, 256);
     const bool fox_refresh = fox_hunt_.active() && lv_tick_elaps(fox_ui_tick_) >= 500;
     if (fox_refresh) fox_ui_tick_ = now;
     if (remote_session_) { if (fox_refresh) publish_remote(); return; }
-    if (incoming.empty() && summaries.empty()) { if (fox_refresh) publish_wifi_scan(); return; }
+    if (incoming.empty() && summaries.empty() && probe_requests.empty()) {
+        if (fox_refresh) publish_wifi_scan();
+        return;
+    }
     if (raw_session_) {
         for (const auto& frame : summaries) {
             if (raw_filter_mask_ && !(raw_filter_mask_ & platform::wireless::frame_kind_bit(frame.kind))) continue;
@@ -2573,6 +2900,8 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
             platform::wireless::WifiNetwork item;
             item.bssid = frame.bssid;
             item.ssid = frame.ssid.empty() ? "[hidden/unknown]" : frame.ssid;
+            item.raw_ssid = frame.raw_ssid;
+            item.beacon_ssid_hidden = frame.beacon_frame && frame.hidden_ssid;
             item.vendor = platform::wireless::vendor_for_mac(frame.bssid);
             wifi_networks_.push_back(std::move(item));
             ap = std::prev(wifi_networks_.end());
@@ -2581,9 +2910,13 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
         if (frame.beacon) {
             if (!frame.ssid.empty()) {
                 ap->ssid = frame.ssid;
+                ap->raw_ssid = frame.raw_ssid;
             }
+            if (frame.beacon_frame) ap->beacon_ssid_hidden = frame.hidden_ssid;
             ap->security = frame.security;
             ap->security_info = frame.security_info;
+            ap->beacon_interval = frame.beacon_interval ? frame.beacon_interval : 100;
+            ap->capability = frame.capability;
             if (frame.has_rssi) { ap->rssi = frame.rssi; ap->has_rssi = true; }
         }
         // Radiotap can report the tuned channel for an adjacent-channel AP.
@@ -2609,6 +2942,8 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
         client->handshake.observe(frame.eapol, frame.client_transmitted);
         if (frame.client_transmitted && frame.has_rssi) { client->rssi = frame.rssi; client->has_rssi = true; }
     }
+    if (csa_entry_ && csa_selected_.size() < wifi_networks_.size())
+        csa_selected_.resize(wifi_networks_.size(), false);
     publish_wifi_scan();
     if (wardrive_feed_changed)
         gps_tool_generation_.set(gps_tool_generation_.value() + 1);

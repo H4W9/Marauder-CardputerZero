@@ -9,6 +9,10 @@ using platform::wireless::parse_monitor_frame;
 using platform::wireless::parse_frame_summary;
 using platform::wireless::frame_matches_target;
 using platform::wireless::FrameKind;
+using platform::wireless::ProbeRequestObservation;
+using platform::wireless::ProbeRequestRecord;
+using platform::wireless::parse_probe_request;
+using platform::wireless::merge_probe_request;
 
 int main() {
     // Radiotap with channel 6 and -48 dBm, followed by a beacon.
@@ -21,17 +25,27 @@ int main() {
         beacon[13 + 10 + i] = ap[i];
         beacon[13 + 16 + i] = ap[i];
     }
-    beacon[13 + 34] = 0x10;
+    beacon[13 + 32] = 0xc8; beacon[13 + 33] = 0x00; // 200 TU beacon interval.
+    beacon[13 + 34] = 0x31; beacon[13 + 35] = 0x04; // Capability flags.
     beacon.insert(beacon.end(), {0, 4, 'T', 'e', 's', 't', 3, 1, 1,
         48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
         1, 0, 0, 15, 172, 2, 0, 0});
     FrameObservation observed;
     assert(parse_monitor_frame(beacon.data(), beacon.size(), observed));
     assert(observed.beacon && observed.bssid == "10:20:30:40:50:60");
-    assert(observed.ssid == "Test" && observed.security == "WPA2 Personal");
+    assert(observed.ssid == "Test" && observed.raw_ssid == "Test" && observed.security == "WPA2 Personal");
+    assert(observed.beacon_interval == 200 && observed.capability == 0x0431);
     assert(observed.security_info.akm == "PSK" && observed.security_info.pairwise == "CCMP-128");
     assert(observed.frequency_mhz == 2437 && observed.has_rssi && observed.rssi == -48);
     assert(observed.advertised_frequency_mhz == 2412);
+    auto hidden_beacon = beacon;
+    hidden_beacon.erase(hidden_beacon.begin() + 51, hidden_beacon.begin() + 55);
+    hidden_beacon[50] = 0;
+    assert(parse_monitor_frame(hidden_beacon.data(), hidden_beacon.size(), observed));
+    assert(observed.beacon_frame && observed.hidden_ssid && observed.raw_ssid.empty());
+    hidden_beacon[13] = 0x50; // Probe response with an empty SSID is not hidden-beacon state.
+    assert(parse_monitor_frame(hidden_beacon.data(), hidden_beacon.size(), observed));
+    assert(!observed.beacon_frame && !observed.hidden_ssid);
     auto ht_beacon = beacon;
     ht_beacon[13 + 36 + 6] = 61; // HT Operation primary channel, without DS Parameters.
     ht_beacon[13 + 36 + 8] = 36;
@@ -154,6 +168,40 @@ int main() {
     platform::wireless::HandshakeState pmkid_state;
     pmkid_state.observe(observed.eapol, observed.client_transmitted);
     assert(pmkid_state.pmkid_seen && !pmkid_state.complete);
+    std::vector<uint8_t> probe{0, 0, 13, 0, 0x28, 0, 0, 0, 0x85, 0x09, 0, 0, 0xb8};
+    probe.resize(13 + 24, 0);
+    probe[13] = 0x40; // Probe request.
+    for (int i = 0; i < 6; ++i) {
+        probe[13 + 4 + i] = 0xff;
+        probe[13 + 10 + i] = client[i];
+        probe[13 + 16 + i] = 0xff;
+    }
+    probe.insert(probe.end(), {0, 4, 'H', 'o', 'm', 'e', 1, 1, 0x82});
+    ProbeRequestObservation requested;
+    assert(parse_probe_request(probe.data(), probe.size(), requested));
+    assert(requested.ssid == "Home" && requested.raw_ssid == "Home" && !requested.wildcard);
+    assert(requested.station == "22:33:44:55:66:77");
+    assert(requested.frequency_mhz == 2437 && requested.has_rssi && requested.rssi == -72);
+    std::vector<ProbeRequestRecord> requests;
+    assert(merge_probe_request(requests, requested, 2));
+    assert(merge_probe_request(requests, requested, 2));
+    assert(requests.size() == 1 && requests[0].requests == 2 && requests[0].raw_ssid == "Home");
+    auto wildcard_probe = probe;
+    wildcard_probe.erase(wildcard_probe.begin() + 39, wildcard_probe.begin() + 43);
+    wildcard_probe[38] = 0;
+    assert(parse_probe_request(wildcard_probe.data(), wildcard_probe.size(), requested));
+    assert(requested.wildcard && requested.ssid == "<hidden>" && requested.raw_ssid.empty());
+    assert(merge_probe_request(requests, requested, 2) && requests.size() == 2);
+    auto third = requested; third.wildcard = false; third.raw_ssid = "Other"; third.ssid = "Other";
+    assert(!merge_probe_request(requests, third, 2) && requests.size() == 2);
+    auto malformed_probe = probe;
+    malformed_probe[38] = 33;
+    assert(!parse_probe_request(malformed_probe.data(), malformed_probe.size(), requested));
+    auto future_version_probe = probe;
+    future_version_probe[13] |= 1;
+    assert(!parse_probe_request(future_version_probe.data(), future_version_probe.size(), requested));
+    assert(!parse_probe_request(beacon.data(), beacon.size(), requested));
+
     assert(!parse_monitor_frame(beacon.data(), 7, observed));
     beacon[2] = 0xff;
     assert(!parse_monitor_frame(beacon.data(), beacon.size(), observed));

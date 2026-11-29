@@ -385,6 +385,18 @@ private:
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 2 && action == NavigationAction::Next)
                 view_model_.scroll_wardrive_channels(1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Previous)
+                view_model_.scroll_wardrive_assignment_channels(-1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Next)
+                view_model_.scroll_wardrive_assignment_channels(1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Back)
+                view_model_.scroll_wardrive_assignment(-1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Primary && key != LV_KEY_ENTER)
+                view_model_.scroll_wardrive_assignment(1);
             else if (key == LV_KEY_ENTER) view_model_.toggle_gps_recording();
             return true;
         }
@@ -469,13 +481,14 @@ private:
                     view_model_.show_station_list(); return true;
                 }
                 if (view_model_.wifi_view() == 1) view_model_.advance_wifi_info_tab();
-                else if (view_model_.wifi_view() == 0 || view_model_.wifi_view() == 11) {
+                else if (view_model_.wifi_view() == 0 || view_model_.wifi_view() == 11 || view_model_.wifi_view() == 19) {
                     const auto warning = view_model_.collection_warning(model::RadioRequirement::Monitor);
-                    if (warning.empty()) view_model_.start_wifi_scan(true);
+                    if (warning.empty()) view_model_.restart_wifi_scan();
                     else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);
                 }
                 return true;
             }
+            if (action == NavigationAction::Back) { view_model_.wifi_back(); return true; }
         }
 
         if (view_model_.current_page() != model::AppPage::Dashboard && action == NavigationAction::Back) {
