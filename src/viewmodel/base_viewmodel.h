@@ -59,6 +59,11 @@ public:
         int32_t latitude_e7{}, longitude_e7{};
         bool bluetooth{};
     };
+    struct WardriveRadioAssignment {
+        std::string interface_name;
+        std::string product;
+        std::vector<unsigned> frequencies;
+    };
     BaseViewModel();
     ~BaseViewModel();
 
@@ -229,6 +234,11 @@ public:
     void toggle_wardrive_view();
     void scroll_wardrive_channels(int direction);
     std::size_t wardrive_channel_offset() const { return wardrive_channel_offset_; }
+    std::vector<WardriveRadioAssignment> wardrive_radio_assignments() const;
+    void scroll_wardrive_assignment(int direction);
+    void scroll_wardrive_assignment_channels(int direction);
+    std::size_t wardrive_assignment_index() const;
+    std::size_t wardrive_assignment_channel_page() const;
     bool bluetooth_scanning() const { return bluetooth_session_.active(); }
     const std::string& gps_tool_message() const { return gps_tool_message_; }
     const std::string& gps_file_name() const { return gps_file_name_; }
@@ -469,6 +479,10 @@ private:
     std::unordered_set<std::string> wardrive_plotted_;
     unsigned wardrive_view_{};
     std::size_t wardrive_channel_offset_{};
+    std::size_t wardrive_assignment_index_{};
+    std::size_t wardrive_assignment_channel_page_{};
+    mutable std::mutex wardrive_plan_mutex_;
+    std::vector<WardriveRadioAssignment> wardrive_radio_assignments_;
     std::string gps_id_, radio_session_;
     platform::gps::Log gps_log_;
     GpsTool gps_tool_{GpsTool::Info};

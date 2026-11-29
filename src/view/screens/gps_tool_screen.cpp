@@ -28,6 +28,66 @@ std::string coordinate(int32_t e7) {
     std::snprintf(text, sizeof(text), "%.7f", static_cast<double>(e7) / 1e7);
     return text;
 }
+const char* wardrive_band(unsigned mhz) {
+    if (mhz >= 58320 && mhz <= 70200) return "60 GHz";
+    if (mhz >= 5935 && mhz <= 7115) return "6 GHz";
+    if (mhz >= 5000 && mhz < 5935) return "5 GHz";
+    if (mhz >= 4910 && mhz <= 4980) return "4.9 GHz";
+    if (mhz >= 2400 && mhz <= 2500) return "2.4 GHz";
+    return "Other";
+}
+std::string wardrive_channel_label(unsigned mhz) {
+    const auto channel = platform::wireless::channel_number(mhz);
+    return channel ? std::to_string(channel) : std::to_string(mhz) + " MHz";
+}
+std::string wardrive_channel_blocks(std::vector<unsigned> frequencies) {
+    const auto scheduled = frequencies;
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    std::string result;
+    for (const char* band : {"2.4 GHz", "4.9 GHz", "5 GHz", "6 GHz", "60 GHz", "Other"}) {
+        std::vector<unsigned> values;
+        for (const auto mhz : frequencies) if (std::string(wardrive_band(mhz)) == band) values.push_back(mhz);
+        if (values.empty()) continue;
+        if (!result.empty()) result += "\n";
+        result += band;
+        result += "  ";
+        const unsigned spacing = std::string(band) == "2.4 GHz" || std::string(band) == "4.9 GHz" ? 5 :
+                                 std::string(band) == "5 GHz" || std::string(band) == "6 GHz" ? 20 :
+                                 std::string(band) == "60 GHz" ? 2160 : 0;
+        const unsigned channel_step = std::string(band) == "5 GHz" || std::string(band) == "6 GHz" ? 4 : 1;
+        for (std::size_t i = 0; i < values.size();) {
+            std::size_t end = i;
+            while (spacing && end + 1 < values.size() && values[end + 1] - values[end] == spacing &&
+                   platform::wireless::channel_number(values[end + 1]) ==
+                       platform::wireless::channel_number(values[end]) + channel_step) ++end;
+            if (i) result += ", ";
+            const auto first = wardrive_channel_label(values[i]);
+            const auto last = wardrive_channel_label(values[end]);
+            if (end >= i + 2) result += first + "-" + last;
+            else {
+                result += first;
+                if (end > i) result += ", " + last;
+            }
+            i = end + 1;
+        }
+    }
+    std::string priority;
+    for (const char* band : {"2G", "5G", "6G"}) {
+        std::string channels;
+        for (const auto mhz : frequencies) {
+            const char* current = mhz >= 5935 ? "6G" : mhz >= 5000 ? "5G" : "2G";
+            if (std::string(current) != band || std::count(scheduled.begin(), scheduled.end(), mhz) < 2) continue;
+            if (!channels.empty()) channels += ",";
+            channels += std::to_string(platform::wireless::channel_number(mhz));
+        }
+        if (channels.empty()) continue;
+        if (!priority.empty()) priority += " / ";
+        priority += std::string(band) + " " + channels;
+    }
+    if (!priority.empty()) result += "\nPriority repeat  " + priority;
+    return result.empty() ? "No channels assigned" : result;
+}
 }
 GpsToolScreen::GpsToolScreen(viewmodel::BaseViewModel& vm, app::AssetManager& assets)
     : BaseScreen(vm, assets) { init(); }
@@ -186,6 +246,24 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_text_align(row.count, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_style_text_color(row.count, colors.text, 0);
     }
+    assignments_ = lv_obj_create(content);
+    lv_obj_remove_style_all(assignments_);
+    lv_obj_set_pos(assignments_, 5, 19);
+    lv_obj_set_size(assignments_, 310, 104);
+    lv_obj_set_style_radius(assignments_, 4, 0);
+    lv_obj_set_style_bg_color(assignments_, colors.surface, 0);
+    lv_obj_set_style_bg_opa(assignments_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(assignments_, colors.border, 0);
+    lv_obj_set_style_border_width(assignments_, 1, 0);
+    lv_obj_clear_flag(assignments_, LV_OBJ_FLAG_SCROLLABLE);
+    assignment_name_ = label(assignments_, 8, 4, 292, medium);
+    lv_obj_set_style_text_color(assignment_name_, colors.info, 0);
+    assignment_meta_ = label(assignments_, 8, 23, 292, small);
+    lv_obj_set_style_text_color(assignment_meta_, colors.text_disabled, 0);
+    assignment_channels_ = label(assignments_, 8, 41, 292, small);
+    lv_obj_set_height(assignment_channels_, 58);
+    lv_label_set_long_mode(assignment_channels_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(assignment_channels_, colors.text, 0);
     message_ = label(content, 9, 96, 302, small);
     file_ = label(content, 9, 110, 302, small);
     reactive::observe_obj(content, view_model().gps_tool_subject(), [](lv_observer_t* observer, lv_subject_t*) {
@@ -198,6 +276,7 @@ void GpsToolScreen::render() {
     const bool wardrive = vm.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive;
     const bool map_view = wardrive && vm.wardrive_view() == 1;
     const bool channel_view = wardrive && vm.wardrive_view() == 2;
+    const bool assignment_view = wardrive && vm.wardrive_view() == 3;
     const bool feed_view = wardrive && vm.wardrive_view() == 0;
     const bool track = vm.gps_tool() == viewmodel::BaseViewModel::GpsTool::Track;
     const bool record = vm.gps_recording();
@@ -223,8 +302,11 @@ void GpsToolScreen::render() {
     else lv_obj_add_flag(map_, LV_OBJ_FLAG_HIDDEN);
     if (channel_view) lv_obj_remove_flag(channels_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(channels_, LV_OBJ_FLAG_HIDDEN);
+    if (assignment_view) lv_obj_remove_flag(assignments_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(assignments_, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(heading_, wardrive ? (map_view ? "Wardrive / map" :
-                      channel_view ? "Wardrive / channels" : "Wardrive / unique seen") :
+                      channel_view ? "Wardrive / channels" :
+                      assignment_view ? "Wardrive / radio blocks" : "Wardrive / unique seen") :
                       track ? "GPS / Track" : "GPS / Receiver");
     lv_label_set_text(state_, record ? wardrive ?
         (vm.bluetooth_scanning() ? "REC Wi+BT" : "REC Wi") : "REC" :
@@ -318,6 +400,43 @@ void GpsToolScreen::render() {
                 lv_obj_remove_flag(row.track, LV_OBJ_FLAG_HIDDEN);
             }
         }
+        if (assignment_view) {
+            const auto assignments = vm.wardrive_radio_assignments();
+            if (assignments.empty()) {
+                lv_label_set_text(assignment_name_, "No active Wi-Fi radios");
+                lv_label_set_text(assignment_meta_, record ? "This log has no Wi-Fi channel plan" :
+                                                           "Start a wardrive log to build channel blocks");
+                lv_label_set_text(assignment_channels_, record ?
+                    (vm.bluetooth_scanning() ? "Bluetooth collection continues without Wi-Fi" :
+                                               "No monitor-capable Wi-Fi adapter joined this log") :
+                    "Enable monitor-capable adapters in Wardrive Settings");
+            } else {
+                const auto index = std::min(vm.wardrive_assignment_index(), assignments.size() - 1);
+                const auto& assignment = assignments[index];
+                const auto name = assignment.interface_name + (assignment.product.empty() ? "" : " / " + assignment.product);
+                lv_label_set_text(assignment_name_, name.c_str());
+                auto unique = assignment.frequencies;
+                std::sort(unique.begin(), unique.end());
+                unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
+                const auto repeats = assignment.frequencies.size() - unique.size();
+                const auto pages = std::max<std::size_t>(1, (unique.size() + 2) / 3);
+                const auto page = std::min(vm.wardrive_assignment_channel_page(), pages - 1);
+                const auto begin = unique.begin() + static_cast<std::ptrdiff_t>(page * 3);
+                const auto end = unique.begin() + static_cast<std::ptrdiff_t>(std::min(unique.size(), page * 3 + 3));
+                const std::vector<unsigned> visible(begin, end);
+                std::vector<unsigned> scheduled;
+                for (const auto mhz : assignment.frequencies)
+                    if (std::find(visible.begin(), visible.end(), mhz) != visible.end()) scheduled.push_back(mhz);
+                const auto meta = "Radio " + std::to_string(index + 1) + " / " +
+                    std::to_string(assignments.size()) + "  /  " + std::to_string(unique.size()) +
+                    " channels" + (pages > 1 ? "  /  page " + std::to_string(page + 1) +
+                                                 "/" + std::to_string(pages) : "") +
+                    (repeats ? "  / priority" : "");
+                lv_label_set_text(assignment_meta_, meta.c_str());
+                const auto blocks = wardrive_channel_blocks(std::move(scheduled));
+                lv_label_set_text(assignment_channels_, blocks.c_str());
+            }
+        }
     } else if (track) detail = std::to_string(vm.gps_record_count()) + " positions saved";
     else detail = vm.gps_receiver_id().empty() ? "Device > Radio Setup" :
                   vm.gps_receiver_name();
@@ -333,8 +452,10 @@ void GpsToolScreen::render() {
     lv_obj_set_style_text_color(detail_, colors.info, 0);
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
     lv_obj_set_style_text_color(file_, colors.text_disabled, 0);
-    set_key_guide(wardrive ? (channel_view ? (record ? "M Feed  ↑↓ Scroll  Enter Stop  Esc Back" :
-                                                "M Feed  ↑↓ Scroll  Enter Log  Esc Back") :
+    set_key_guide(wardrive ? (assignment_view ? (record ? "M Feed  F/X Ch  Z/C Radio  Enter Stop" :
+                                                       "M Feed  F/X Ch  Z/C Radio  Enter Log") :
+                              channel_view ? (record ? "M Radios  F/X Scroll  Enter Stop  Esc Back" :
+                                                       "M Radios  F/X Scroll  Enter Log  Esc Back") :
                               map_view ? (record ? "M Channels  Enter Stop  Esc Back" :
                                                    "M Channels  Enter Log  Esc Back") :
                               record ? "M Map  Enter Stop  Esc Back" :

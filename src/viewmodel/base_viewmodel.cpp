@@ -846,6 +846,8 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
     wardrive_plotted_.clear();
     wardrive_view_ = 0;
     wardrive_channel_offset_ = 0;
+    wardrive_assignment_index_ = 0;
+    wardrive_assignment_channel_page_ = 0;
     gps_log_.reset();
     stop_wifi_capture();
     gps_tool_ = tool;
@@ -978,7 +980,8 @@ void BaseViewModel::add_wardrive_map_point(bool bluetooth, const std::string& ad
 }
 void BaseViewModel::toggle_wardrive_view() {
     if (gps_tool_ != GpsTool::Wardrive) return;
-    wardrive_view_ = (wardrive_view_ + 1) % 3;
+    wardrive_view_ = (wardrive_view_ + 1) % 4;
+    if (wardrive_view_ == 3) wardrive_assignment_channel_page_ = 0;
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::scroll_wardrive_channels(int direction) {
@@ -987,6 +990,50 @@ void BaseViewModel::scroll_wardrive_channels(int direction) {
     const auto maximum = count > 5 ? count - 5 : 0;
     if (direction > 0 && wardrive_channel_offset_ < maximum) ++wardrive_channel_offset_;
     else if (direction < 0 && wardrive_channel_offset_) --wardrive_channel_offset_;
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radio_assignments() const {
+    std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+    return wardrive_radio_assignments_;
+}
+std::size_t BaseViewModel::wardrive_assignment_index() const {
+    const auto assignments = wardrive_radio_assignments();
+    return assignments.empty() ? 0 : std::min(wardrive_assignment_index_, assignments.size() - 1);
+}
+std::size_t BaseViewModel::wardrive_assignment_channel_page() const {
+    const auto assignments = wardrive_radio_assignments();
+    if (assignments.empty()) return 0;
+    const auto index = std::min(wardrive_assignment_index_, assignments.size() - 1);
+    auto frequencies = assignments[index].frequencies;
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    const auto pages = std::max<std::size_t>(1, (frequencies.size() + 2) / 3);
+    return std::min(wardrive_assignment_channel_page_, pages - 1);
+}
+void BaseViewModel::scroll_wardrive_assignment(int direction) {
+    if (gps_tool_ != GpsTool::Wardrive || wardrive_view_ != 3 || !direction) return;
+    const auto count = wardrive_radio_assignments().size();
+    if (!count) wardrive_assignment_index_ = 0;
+    else {
+        const auto current = std::min(wardrive_assignment_index_, count - 1);
+        wardrive_assignment_index_ = direction < 0 ? (current + count - 1) % count :
+                                                     (current + 1) % count;
+    }
+    wardrive_assignment_channel_page_ = 0;
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+void BaseViewModel::scroll_wardrive_assignment_channels(int direction) {
+    if (gps_tool_ != GpsTool::Wardrive || wardrive_view_ != 3 || !direction) return;
+    const auto assignments = wardrive_radio_assignments();
+    if (assignments.empty()) { wardrive_assignment_channel_page_ = 0; return; }
+    const auto index = std::min(wardrive_assignment_index_, assignments.size() - 1);
+    auto frequencies = assignments[index].frequencies;
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    const auto pages = std::max<std::size_t>(1, (frequencies.size() + 2) / 3);
+    const auto current = std::min(wardrive_assignment_channel_page_, pages - 1);
+    wardrive_assignment_channel_page_ = direction < 0 ?
+        (current + pages - 1) % pages : (current + 1) % pages;
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::remote_move(int direction) {
@@ -1821,6 +1868,12 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         station_refs_.clear();
     }
     wifi_scan_error_.clear();
+    {
+        std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+        wardrive_radio_assignments_.clear();
+    }
+    wardrive_assignment_index_ = 0;
+    wardrive_assignment_channel_page_ = 0;
     wifi_list_builder_ = true;
     wifi_capture_stop_ = false;
     wifi_capture_failed_ = false;
@@ -1854,6 +1907,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     using Clock = std::chrono::steady_clock;
     struct Radio {
         std::string id;
+        std::string interface_name;
+        std::string product;
         std::unique_ptr<platform::MonitorSession> lease;
         platform::MonitorSession* session{};
         int capture{-1};
@@ -1879,6 +1934,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (phys.count(phy)) continue;
         Radio radio;
         radio.id = adapter.stable_id;
+        radio.interface_name = adapter.interface_name;
+        radio.product = adapter.display_name() == adapter.interface_name ? "" : adapter.display_name();
         if (const auto active = active_sessions.find(adapter.stable_id); active != active_sessions.end())
             radio.session = active->second;
         else {
@@ -1913,6 +1970,17 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             radio.channels = radio.capture >= 0 ? plans[index++].channels : std::vector<unsigned>{};
             radio.next_channel = 0;
             radio.next_tune = {};
+        }
+        std::vector<WardriveRadioAssignment> assignments;
+        assignments.reserve(plans.size());
+        index = 0;
+        for (const auto& radio : radios) {
+            if (radio.capture < 0) continue;
+            assignments.push_back({radio.interface_name, radio.product, plans[index++].channels});
+        }
+        {
+            std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+            wardrive_radio_assignments_ = std::move(assignments);
         }
         wardrive_active_radios_ = static_cast<unsigned>(plans.size());
     };
@@ -1962,6 +2030,10 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (lost_radio) rebuild_plan();
     }
     for (auto& radio : radios) if (radio.capture >= 0) close(radio.capture);
+    {
+        std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+        wardrive_radio_assignments_.clear();
+    }
     wardrive_active_radios_ = 0;
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #else
