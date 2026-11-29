@@ -32,6 +32,7 @@ enum class MarauderMenuId {
 enum class MarauderMenuAction {
     None,
     OpenWifiScan,
+    OpenDeauth,
     OpenRawCapture,
     OpenBluetoothRaw,
     OpenBluetoothDevices,

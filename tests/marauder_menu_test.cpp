@@ -72,7 +72,9 @@ int main() {
     menu.back();
     select_index(menu, 2);
     menu.activate();
-    if (menu.item_count() != 3 || menu.item(0).available || menu.item(1).available || menu.item(2).available) return 26;
+    if (menu.item_count() != 3 || !menu.item(0).available ||
+        menu.activate() != MarauderMenuAction::OpenDeauth ||
+        menu.item(1).available || menu.item(2).available) return 26;
     menu.back();
     select_index(menu, 3);
     menu.activate();

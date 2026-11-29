@@ -56,7 +56,7 @@ constexpr std::array<HelpRow, 5> kAdapterRows = {{
 constexpr std::array<HelpRow, 5> kWifiScanRows = {{
     {"Z / ESC", "Back to originating menu"},
     {"F / X", "Previous / next result"},
-    {"C / ENTER", "Open AP, station, or Fox hunt"},
+    {"C / ENTER", "Open, toggle, or confirm selection"},
     {"D", "Restart / AP security pages"},
     {"HELP", "Context help"},
 }};

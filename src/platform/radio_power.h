@@ -23,6 +23,7 @@ public:
     std::string start(const std::string& name);
     std::string stop();
     std::string tune(unsigned mhz);
+    std::string deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds = 3);
     int capture_socket();
 private:
     int channel_{-1}, child_{-1};
