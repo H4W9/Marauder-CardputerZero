@@ -385,6 +385,18 @@ private:
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 2 && action == NavigationAction::Next)
                 view_model_.scroll_wardrive_channels(1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Previous)
+                view_model_.scroll_wardrive_assignment_channels(-1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Next)
+                view_model_.scroll_wardrive_assignment_channels(1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Back)
+                view_model_.scroll_wardrive_assignment(-1);
+            else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
+                     view_model_.wardrive_view() == 3 && action == NavigationAction::Primary && key != LV_KEY_ENTER)
+                view_model_.scroll_wardrive_assignment(1);
             else if (key == LV_KEY_ENTER) view_model_.toggle_gps_recording();
             return true;
         }
