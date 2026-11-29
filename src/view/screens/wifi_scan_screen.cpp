@@ -103,7 +103,7 @@ void WifiScanScreen::render() {
         operations ? vm.wifi_operation_cursor() : client_list || mode == 3 ? vm.wifi_client_cursor() : cursor;
     const auto total = pine_list ? pineapples.size() : pine_ops ? size_t{4} :
         csa_targets ? items.size() + 2 : deauth_targets ? deauth_stations.size() + 3 :
-        operations ? (mode == 4 ? size_t{6} : size_t{5}) :
+        operations ? (mode == 4 ? size_t{7} : size_t{5}) :
         filter_list ? static_cast<size_t>(platform::wireless::FrameKind::Count) + 1 :
         station_list ? vm.station_refs().size() :
         (client_list || mode == 3) && clients ? clients->size() : items.size();
@@ -207,8 +207,8 @@ void WifiScanScreen::render() {
         lv_obj_add_flag(row.detail, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_y(row.name, 3);
         lv_obj_set_y(row.metric, 4);
-        const bool record = operations && index == (mode == 4 ? 4u : pine_ops ? 3u : 3u);
-        const bool hunt_action = operations && index == (mode == 4 ? 5u : pine_ops ? 2u : 4u);
+        const bool record = operations && index == (mode == 4 ? 5u : pine_ops ? 3u : 3u);
+        const bool hunt_action = operations && index == (mode == 4 ? 6u : pine_ops ? 2u : 4u);
         const auto scope = mode == 4 || pine_ops ? platform::pcap::Scope::AccessPoint : platform::pcap::Scope::Station;
         const std::string target = pine_ops && pine_cursor < pineapples.size() ? pineapples[pine_cursor].mac :
             mode == 4 ? items[cursor].bssid :
@@ -247,7 +247,8 @@ void WifiScanScreen::render() {
             (hunt_action ? "Fox hunt" : record ? recording_target ? (mode == 4 ? "Stop AP recording" : "Stop station recording") :
                                        (mode == 4 ? "Record this AP" : "Record this station") :
              mode == 4 ? (index == 0 ? "Information" : index == 1 ? "Observed clients" :
-                          index == 2 ? "Traffic filter" : "Deauthenticate") :
+                          index == 2 ? "Traffic filter" : index == 3 ? "Deauthenticate" :
+                          "Channel switch") :
                          (index == 0 ? "Information" : index == 1 ? "Traffic filter" : "Deauthenticate")) :
             client_list ? vm.screen_mac((*clients)[index].mac) : vm.screen_name(items[index].ssid);
         lv_label_set_text(row.name, name.c_str());
@@ -270,7 +271,8 @@ void WifiScanScreen::render() {
             station_list ? std::to_string(station_client.frames) + " fr  " +
                 (station_client.has_rssi ? std::to_string(station_client.rssi) + "dBm" : "RSSI ?") :
             operations ? (hunt_action ? "SIGNAL" : record ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
-                                           name == "Traffic filter" ? "LIVE" : name == "Deauthenticate" ? "SELECT" : "VIEW") : client_list ?
+                                           name == "Traffic filter" ? "LIVE" :
+                                           (name == "Deauthenticate" || name == "Channel switch") ? "SELECT" : "VIEW") : client_list ?
             std::to_string((*clients)[index].frames) + " fr  " +
                 ((*clients)[index].has_rssi ? std::to_string((*clients)[index].rssi) + "dBm" : "RSSI ?") :
             "CH " + std::to_string(items[index].channel) + "  " +

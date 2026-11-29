@@ -401,6 +401,7 @@ private:
     void execute_deauth();
     void show_csa_page();
     void prepare_csa(bool all_observed);
+    void prepare_csa_target();
     void execute_csa();
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
@@ -562,6 +563,7 @@ private:
     std::string csa_message_;
     bool csa_sent_{};
     bool csa_entry_{};
+    bool csa_from_operations_{};
     std::string wifi_feed_target_;
     bool wifi_feed_station_{};
     std::deque<platform::wireless::FrameSummary> wifi_feed_frames_;

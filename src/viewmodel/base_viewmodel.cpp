@@ -344,6 +344,7 @@ void BaseViewModel::show_csa_page() {
     remote_session_ = false;
     pineapple_session_ = false;
     csa_entry_ = true;
+    csa_from_operations_ = false;
     csa_cursor_ = 0;
     csa_selected_.assign(wifi_networks_.size(), false);
     csa_plan_ = {};
@@ -381,8 +382,22 @@ void BaseViewModel::prepare_csa(bool all_observed) {
     publish_wifi_scan();
 }
 
+void BaseViewModel::prepare_csa_target() {
+    if (wifi_scan_detail_index_ >= wifi_networks_.size()) return;
+    csa_selected_.assign(wifi_networks_.size(), false);
+    csa_selected_[wifi_scan_detail_index_] = true;
+    csa_from_operations_ = true;
+    prepare_csa(false);
+    if (!csa_plan_.error.empty()) {
+        wifi_scan_error_ = csa_plan_.error;
+        csa_from_operations_ = false;
+    } else {
+        wifi_scan_error_.clear();
+    }
+}
+
 void BaseViewModel::execute_csa() {
-    if (csa_sent_) { wifi_view_ = 19; publish_wifi_scan(); return; }
+    if (csa_sent_) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
     if (csa_plan_.targets.empty()) return;
     auto& session = monitor_session_for(model_.selected_adapter_id());
     const auto pinned = pcap_pinned_frequency();
@@ -2188,7 +2203,7 @@ void BaseViewModel::next_wifi_scan_page() {
     if (wifi_view_ == 7) { if (raw_feed_offset_) --raw_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 6) { if (wifi_feed_offset_) --wifi_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 4 || wifi_view_ == 5) {
-        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 6u : 5u)) ++wifi_operation_index_;
+        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 7u : 5u)) ++wifi_operation_index_;
         publish_wifi_scan(); return;
     }
     auto& index = wifi_view_ == 2 || wifi_view_ == 3 ? wifi_client_index_ : wifi_scan_detail_index_;
@@ -2286,7 +2301,8 @@ void BaseViewModel::toggle_wifi_scan_details() {
             wifi_view_ = 6;
         }
         else if (wifi_operation_index_ == 3) open_deauth_targets();
-        else if (wifi_operation_index_ == 5) begin_wifi_fox_hunt(false);
+        else if (wifi_operation_index_ == 4) prepare_csa_target();
+        else if (wifi_operation_index_ == 6) begin_wifi_fox_hunt(false);
     } else if (wifi_view_ == 2 && !wifi_networks_[wifi_scan_detail_index_].clients.empty()) {
         station_from_global_ = false;
         wifi_view_ = 5; wifi_operation_index_ = 0;
@@ -2320,7 +2336,7 @@ void BaseViewModel::toggle_wifi_scan_details() {
 
 void BaseViewModel::wifi_back() {
     if (wifi_view_ == 19) { show_dashboard_page(); return; }
-    if (wifi_view_ == 20) { wifi_view_ = 19; publish_wifi_scan(); return; }
+    if (wifi_view_ == 20) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
     if (wifi_view_ == 16) { show_dashboard_page(); return; }
     if (wifi_view_ == 17) { wifi_view_ = deauth_entry_ ? 16 : 4; publish_wifi_scan(); return; }
     if (wifi_view_ == 18) { wifi_view_ = deauth_from_station_ ? 5 : 17; publish_wifi_scan(); return; }
