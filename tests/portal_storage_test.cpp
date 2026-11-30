@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
     assert(::stat(mount.c_str(), &mount_status) == 0);
     const auto mount_device = std::to_string(::major(mount_status.st_dev)) + ":" +
                               std::to_string(::minor(mount_status.st_dev));
+    const std::string internal_device_id = mount_device == "259:1" ? "259:2" : "259:1";
     put(usb_device.parent_path() / "diskseq", "101\n");
     put(usb_unmounted.parent_path() / "diskseq", "202\n");
     put(usb_fuse.parent_path() / "diskseq", "303\n");
@@ -83,7 +84,7 @@ int main(int argc, char** argv) {
     put(usb_unmounted / "partition", "1\n");
     put(usb_fuse / "dev", "8:33\n");
     put(usb_fuse / "partition", "1\n");
-    put(internal_device / "dev", "259:1\n");
+    put(internal_device / "dev", internal_device_id + "\n");
     fs::create_symlink(usb_device, sys / "sda1");
     fs::create_symlink(usb_unmounted, sys / "sdb1");
     fs::create_symlink(usb_fuse, sys / "sdc1");
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
     mounts << "20 1 " << mount_device << " / / rw,relatime - ext4 /dev/sda1 rw\n";
     mounts << "21 1 " << mount_device << " / " << mount_escape(mount)
            << " ro,nosuid,nodev - vfat /dev/sda1 ro\n";
-    mounts << "22 1 259:1 / " << mount_escape(non_usb_mount)
+    mounts << "22 1 " << internal_device_id << " / " << mount_escape(non_usb_mount)
            << " rw - ext4 /dev/nvme0n1p1 rw\n";
     mounts << "24 1 0:55 / " << mount_escape(fuse_mount)
            << " rw,nosuid,nodev - fuseblk /dev/sdc1 rw\n";
