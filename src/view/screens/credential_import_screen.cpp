@@ -52,12 +52,14 @@ void CredentialImportScreen::build_content(lv_obj_t* content) {
 void CredentialImportScreen::render() {
     auto& vm = view_model();
     const auto colors = view::palette(vm.is_dark_mode());
+    const bool instructions = vm.credential_import_view() == viewmodel::BaseViewModel::CredentialImportView::Instructions;
     const bool devices = vm.credential_import_view() == viewmodel::BaseViewModel::CredentialImportView::Devices;
     const auto& drives = vm.credential_import_devices();
     const auto& fields = vm.credential_import_fields();
     const auto& marked = vm.credential_import_marked();
-    const auto count = devices ? drives.size() : fields.size();
-    lv_label_set_text(title_, devices ? "Import credentials > USB" : "Import credentials > Files");
+    const auto count = instructions ? rows_.size() : devices ? drives.size() : fields.size();
+    lv_label_set_text(title_, instructions ? "Prepare credential USB" :
+        devices ? "Import credentials > USB" : "Import credentials > Files");
     lv_label_set_text(message_, vm.credential_import_message().c_str());
     lv_obj_set_style_text_color(title_, colors.text, 0);
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
@@ -73,7 +75,12 @@ void CredentialImportScreen::render() {
         lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, focus ? colors.warning : colors.border, 0);
         std::string name, status;
-        if (devices) {
+        if (instructions) {
+            static constexpr const char* names[] = {"wigle_api_name", "wigle_token_key", "wdg_wars_api_key"};
+            static constexpr const char* roles[] = {"WiGLE NAME", "WiGLE TOKEN", "WDG KEY"};
+            name = names[index];
+            status = roles[index];
+        } else if (devices) {
             name = drives[index].label.empty() ? "USB storage" : drives[index].label;
             status = drives[index].mount_path.empty() ? "UNMOUNTED" : "MOUNTED";
         } else {
@@ -86,8 +93,9 @@ void CredentialImportScreen::render() {
         lv_obj_set_style_text_color(row.status, status == "FOUND" ? colors.success :
                                     status == "MISSING" ? colors.text_disabled : colors.info, 0);
     }
-    set_key_guide(vm.credential_import_busy() ? "Working..." : devices ?
-        "Enter Open  R Refresh  Esc Back" : "Enter Mark  I Import  A All  Esc USB");
+    set_key_guide(vm.credential_import_busy() ? "Working..." : instructions ?
+        "Enter Scan USB  Esc Back" : devices ?
+        "Enter Open  R Refresh  Esc Help" : "Enter Mark  I Import  A All  Esc USB");
 }
 
 } // namespace screen

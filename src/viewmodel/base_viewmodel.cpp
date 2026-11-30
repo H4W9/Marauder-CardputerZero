@@ -1341,16 +1341,16 @@ std::string BaseViewModel::delete_portal(const std::string& name) {
 
 void BaseViewModel::show_credential_import_page() {
     stop_wifi_capture();
-    credential_import_view_ = CredentialImportView::Devices;
+    credential_import_view_ = CredentialImportView::Instructions;
     credential_import_cursor_ = 0;
     credential_import_device_cursor_ = 0;
     credential_import_found_mask_ = 0;
     credential_import_pending_mask_ = 0;
     credential_import_marked_.fill(false);
-    credential_import_message_ = "Finding USB storage...";
+    credential_import_message_ = "Put one value in each USB root file:";
     model_.set_current_page(model::AppPage::CredentialImport);
     publish_navigation();
-    refresh_credential_devices();
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
 }
 
 void BaseViewModel::refresh_credential_devices() {
@@ -1368,7 +1368,8 @@ void BaseViewModel::refresh_credential_devices() {
 
 void BaseViewModel::credential_import_move(int direction) {
     if (credential_import_busy()) return;
-    const auto count = credential_import_view_ == CredentialImportView::Devices ?
+    const auto count = credential_import_view_ == CredentialImportView::Instructions ? 0U :
+        credential_import_view_ == CredentialImportView::Devices ?
         credential_import_devices_.size() : credential_import_fields_.size();
     if (direction < 0 && credential_import_cursor_) --credential_import_cursor_;
     if (direction > 0 && credential_import_cursor_ + 1 < count) ++credential_import_cursor_;
@@ -1389,6 +1390,10 @@ void BaseViewModel::start_credential_inspection() {
 
 void BaseViewModel::credential_import_activate() {
     if (credential_import_busy()) return;
+    if (credential_import_view_ == CredentialImportView::Instructions) {
+        refresh_credential_devices();
+        return;
+    }
     if (credential_import_view_ == CredentialImportView::Devices) {
         if (credential_import_cursor_ >= credential_import_devices_.size()) return;
         credential_import_device_cursor_ = credential_import_cursor_;
@@ -1420,6 +1425,11 @@ void BaseViewModel::credential_import_back() {
         credential_import_view_ = CredentialImportView::Devices;
         credential_import_cursor_ = credential_import_device_cursor_;
         credential_import_message_ = "Select USB storage";
+        credential_import_generation_.set(credential_import_generation_.value() + 1);
+    } else if (credential_import_view_ == CredentialImportView::Devices) {
+        credential_import_view_ = CredentialImportView::Instructions;
+        credential_import_cursor_ = 0;
+        credential_import_message_ = "Put one value in each USB root file:";
         credential_import_generation_.set(credential_import_generation_.value() + 1);
     } else show_dashboard_page();
 }

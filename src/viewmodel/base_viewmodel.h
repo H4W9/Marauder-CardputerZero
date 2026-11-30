@@ -154,7 +154,7 @@ public:
     std::size_t portal_import_total() const { return portal_import_total_; }
     lv_subject_t* portal_files_subject() { return portal_files_generation_.native(); }
 
-    enum class CredentialImportView { Devices, Fields };
+    enum class CredentialImportView { Instructions, Devices, Fields };
     void show_credential_import_page();
     void refresh_credential_devices();
     void credential_import_move(int direction);
