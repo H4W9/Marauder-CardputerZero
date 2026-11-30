@@ -1436,9 +1436,13 @@ std::string BaseViewModel::delete_selected_pcap() {
     return pcap_message_;
 }
 
-void BaseViewModel::pcap_show_export_devices() {
-    pcap_export_name_ = selected_pcap_name();
-    if (pcap_export_name_.empty()) { pcap_message_ = "No capture selected"; return; }
+void BaseViewModel::pcap_show_export_devices(bool all) {
+    pcap_export_files_.clear();
+    if (all) pcap_export_files_ = pcap_files_;
+    else if (pcap_cursor_ < pcap_files_.size()) pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
+    if (pcap_export_files_.empty()) { pcap_message_ = "No captures to export"; return; }
+    pcap_export_all_ = all;
+    pcap_export_conflict_ = platform::portal::PcapConflict::Skip;
     pcap_view_ = PcapView::Devices;
     pcap_details_ = false;
     pcap_device_cursor_ = 0;
@@ -1446,6 +1450,25 @@ void BaseViewModel::pcap_show_export_devices() {
     pcap_message_ = pcap_capture_.active() ? "Stop recording before exporting" : "Refreshing USB storage...";
     refresh_pcap_devices(!pcap_export_result_visible_);
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::pcap_cycle_export_conflict() {
+    if (pcap_view_ != PcapView::Devices || pcap_storage_busy()) return;
+    using Policy = platform::portal::PcapConflict;
+    pcap_export_conflict_ = pcap_export_conflict_ == Policy::Skip ? Policy::Rename :
+                            pcap_export_conflict_ == Policy::Rename ? Policy::Replace : Policy::Skip;
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+std::uint64_t BaseViewModel::pcap_export_total_bytes() const {
+    std::uint64_t total = 0;
+    for (const auto& file : pcap_export_files_) total += file.bytes;
+    return total;
+}
+
+std::string BaseViewModel::pcap_export_current_name() const {
+    const auto index = pcap_export_completed();
+    return index < pcap_export_files_.size() ? pcap_export_files_[index].name : "";
 }
 
 void BaseViewModel::refresh_pcap_devices(bool clear_message) {
@@ -1485,12 +1508,33 @@ void BaseViewModel::pcap_export_activate() {
         pcap_export_result_visible_ = false;
         pcap_export_cancel_->store(false);
         pcap_message_ = "Exporting to USB Marauder/pcap...";
-        const auto name = pcap_export_name_;
+        const auto files = pcap_export_files_;
         const auto cancel = pcap_export_cancel_;
+        const auto conflict = pcap_export_conflict_;
         const bool recording = pcap_capture_.active();
-        pcap_export_job_ = std::async(std::launch::async, [device, name, cancel, recording] {
-            return platform::portal::export_pcap_isolated(device, platform::pcap::directory(), name,
-                                                          recording, {}, cancel.get());
+        pcap_export_progress_.completed.store(0);
+        pcap_export_progress_.skipped.store(0);
+        pcap_export_progress_.bytes.store(0);
+        pcap_export_progress_.inflight_bytes.store(0);
+        pcap_export_job_ = std::async(std::launch::async, [this, device, files, cancel, recording, conflict] {
+            std::size_t exported = 0;
+            for (const auto& file : files) {
+                if (cancel->load()) return platform::portal::Result{false, "Export cancelled"};
+                pcap_export_progress_.inflight_bytes.store(0);
+                const auto result = platform::portal::export_pcap_isolated(
+                    device, platform::pcap::directory(), file.name, recording, {}, cancel.get(), 120,
+                    conflict, &pcap_export_progress_.inflight_bytes);
+                pcap_export_progress_.inflight_bytes.store(0);
+                if (!result.ok) return platform::portal::Result{false,
+                    std::to_string(exported) + " exported, " + std::to_string(pcap_export_progress_.skipped.load()) +
+                    " skipped; " + result.message};
+                if (result.message.rfind("Skipped", 0) == 0) ++pcap_export_progress_.skipped;
+                else { ++exported; pcap_export_progress_.bytes.fetch_add(file.bytes); }
+                ++pcap_export_progress_.completed;
+            }
+            return platform::portal::Result{true,
+                std::to_string(exported) + " exported, " +
+                std::to_string(pcap_export_progress_.skipped.load()) + " skipped to USB"};
         });
     }
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);

@@ -45,6 +45,8 @@ struct Result {
     std::string message;
 };
 
+enum class PcapConflict { Skip, Rename, Replace };
+
 struct HtmlListResult {
     bool ok{};
     std::string message;
@@ -86,11 +88,14 @@ Result mount_usb(UsbMount& device, const Paths& paths = {});
 Result export_pcap(const UsbMount& mount, const std::filesystem::path& source_root,
                    const std::string& name, bool recording_active,
                    const Paths& paths = {}, const std::atomic<bool>* cancel = nullptr,
-                   int commit_ack_fd = -1);
+                   int commit_ack_fd = -1, PcapConflict conflict = PcapConflict::Replace,
+                   int progress_fd = -1);
 Result export_pcap_isolated(const UsbMount& mount, const std::filesystem::path& source_root,
                             const std::string& name, bool recording_active,
                             const Paths& paths = {}, const std::atomic<bool>* cancel = nullptr,
-                            unsigned timeout_seconds = 120);
+                            unsigned timeout_seconds = 120,
+                            PcapConflict conflict = PcapConflict::Replace,
+                            std::atomic<std::uint64_t>* progress = nullptr);
 std::vector<HtmlFile> list_mount_html(const UsbMount& mount);
 HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_seconds = 15);
 std::filesystem::path local_directory(const Paths& paths = {});
