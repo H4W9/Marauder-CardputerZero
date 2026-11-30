@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "recon_session.h"
 #include "pcap_capture.h"
+#include <array>
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -76,6 +77,24 @@ int main() {
     assert(platform::recon::load(saved[0].name, loaded, error));
     assert(loaded.stations[0].bssid == session.stations[0].bssid);
     assert(loaded.probes[0].requests == 1);
+    const auto raw = home / "raw.pcap";
+    {
+        std::ofstream out(raw, std::ios::binary);
+        std::array<std::uint8_t, 24> header{};
+        header[0] = 0xd4; header[1] = 0xc3; header[2] = 0xb2; header[3] = 0xa1;
+        header[4] = 2; header[6] = 4; header[16] = 0xff; header[17] = 0xff; header[20] = 105;
+        out.write(reinterpret_cast<const char*>(header.data()), header.size());
+        std::array<std::uint8_t, 16> record{};
+        record[0] = 123;
+        const auto length = beacon.size() - 13;
+        record[8] = record[12] = static_cast<std::uint8_t>(length);
+        out.write(reinterpret_cast<const char*>(record.data()), record.size());
+        out.write(reinterpret_cast<const char*>(beacon.data() + 13), length);
+    }
+    platform::recon::Session raw_session;
+    assert(platform::recon::read_pcap(raw, raw_session, error));
+    assert(raw_session.access_points.size() == 1 && raw_session.access_points[0].channel == 6);
+    assert(!raw_session.access_points[0].has_rssi);
     const auto bad = home / "usb" / "bad.pcap";
     std::ofstream(bad, std::ios::binary) << "pcapng";
     assert(!platform::recon::read_pcap(bad, loaded, error));

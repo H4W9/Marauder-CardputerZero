@@ -6,7 +6,6 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <set>
@@ -345,11 +344,12 @@ bool import_pcap(const fs::path& mount, const std::string& relative_path,
         target = root / name;
     }
     if (ec || fs::exists(target)) { error = "Cannot name imported PCAP"; return false; }
+    const auto temporary = root / (name + ".part");
     const auto source = mount / fs::path(relative_path);
     if (!safe_regular(source)) { error = "USB PCAP changed"; return false; }
     std::ifstream input(source, std::ios::binary);
-    std::ofstream output(target, std::ios::binary | std::ios::trunc);
-    if (!input || !output) { error = "Could not open USB PCAP"; fs::remove(target, ec); return false; }
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    if (!input || !output) { error = "Could not open USB PCAP"; fs::remove(temporary, ec); return false; }
     if (progress) { progress->phase = 1; progress->total = selected->bytes; progress->done = 0; }
     std::array<char, 65536> buffer{};
     std::uint64_t copied = 0;
@@ -365,9 +365,12 @@ bool import_pcap(const fs::path& mount, const std::string& relative_path,
     output.flush();
     if (!output.good()) error = "USB PCAP copy failed";
     output.close(); input.close();
-    if (!error.empty()) { fs::remove(target, ec); return false; }
+    if (!error.empty()) { fs::remove(temporary, ec); return false; }
     Session imported;
-    if (!read_pcap(target, imported, error, progress)) { fs::remove(target, ec); return false; }
+    if (!read_pcap(temporary, imported, error, progress)) { fs::remove(temporary, ec); return false; }
+    if (progress && progress->cancel) { error = "Import canceled"; fs::remove(temporary, ec); return false; }
+    fs::rename(temporary, target, ec);
+    if (ec) { error = "Cannot finish PCAP copy"; fs::remove(temporary, ec); return false; }
     imported.source = "USB PCAP";
     imported.adapter = "Recorded radio";
     imported.evidence_file = name;

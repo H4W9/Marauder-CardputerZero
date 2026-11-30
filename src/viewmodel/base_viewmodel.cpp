@@ -3501,7 +3501,9 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     if (self) {
         if (self->recon_job_.valid() &&
             self->recon_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            auto result = self->recon_job_.get();
+            ReconJobResult result;
+            try { result = self->recon_job_.get(); }
+            catch (const std::exception&) { result.message = "USB operation failed"; }
             self->recon_message_ = result.message;
             if (result.ok && self->recon_job_kind_ == ReconJobKind::Devices) {
                 self->recon_usb_devices_ = std::move(result.devices);
