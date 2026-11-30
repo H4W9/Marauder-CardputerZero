@@ -466,15 +466,15 @@ void WifiScanScreen::render() {
                   pine_ops ? "F/X Browse  Enter Open  Esc List" :
                   pine_info ? "Esc Actions  P PCAP" :
                   pine_feed ? "F/X Scroll  Esc Actions  P PCAP" :
-                  raw_feed ? "F/X Feed Enter AP D STA B Build T Filter" :
+                  raw_feed ? "F/X Feed Enter AP D STA B Build T Filter V Save" :
                   filter_list ? "F/X Browse  Enter Toggle  T/Esc Feed" :
                   station_list ? (vm.raw_session() ? "F/X STA Z/C CH H Hop Enter Open Esc Feed" :
-                                                     "F/X Browse  Enter Open  Esc Back") :
+                                                     "F/X Browse  Enter Open  V Save  Esc Back") :
                   station_info ? "Esc Actions  P PCAP" :
                   feed ? "F/X Scroll  Esc Operations" : operations ? "F/X Browse  Enter Open  Esc Back" :
                   mode == 3 ? "Esc Operations" : mode == 2 ? "F/X Browse  Enter Operations  Esc AP" :
                   mode == 1 ? "D Security  Esc Operations" :
-                  vm.raw_session() ? "F/X APs  S Find  O Sort  Enter Open  D Reset" :
-                  "F/X APs  S Find  O Sort  Enter Open  D Reset  Esc Back");
+                  vm.raw_session() ? "F/X APs  S Find  O Sort  V Save  Enter Open" :
+                  "F/X APs  S Find  O Sort  V Save  Enter Open");
 }
 }

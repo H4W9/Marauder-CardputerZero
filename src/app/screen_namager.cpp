@@ -13,6 +13,7 @@
 #include "wifi_scan_screen.h"
 #include "traffic_screen.h"
 #include "pcap_files_screen.h"
+#include "recon_sessions_screen.h"
 #include "portal_files_screen.h"
 #include "remote_id_screen.h"
 #include "map_packs_screen.h"
@@ -139,6 +140,11 @@ void ScreenManager::flush_requested_page() {
         case model::AppPage::PcapFiles:
         case model::AppPage::WardriveFiles:
             load_screen(std::make_unique<screen::PcapFilesScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::ReconSessions:
+            load_screen(std::make_unique<screen::ReconSessionsScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

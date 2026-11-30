@@ -166,7 +166,7 @@ void BluetoothCaptureScreen::render() {
         "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
         feed ? "F/X Scroll  T Filter  B Build  L List  Enter Pause" :
         filters ? "F/X Choose  Enter Toggle  Esc Back" :
-        devices ? "F/X Browse  S Find  O Sort  Enter Actions  Esc Back" :
+        devices ? "F/X Browse  S Find  O Sort  V Save  Enter Actions" :
         actions ? "F/X Choose  Enter Open  Esc Back" : "Esc Back");
 }
 } // namespace screen

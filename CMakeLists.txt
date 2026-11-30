@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.80 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.81 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -676,6 +676,13 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(pcap_capture_test PRIVATE src/platform)
     target_compile_definitions(pcap_capture_test PRIVATE USE_DESKTOP=1)
     add_test(NAME pcap_capture_test COMMAND pcap_capture_test)
+    add_executable(recon_session_test tests/recon_session_test.cpp src/platform/recon_session.cpp
+        src/platform/pcap_capture.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
+        src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp
+        src/platform/RemoteIdDecoder.cpp src/platform/RemoteIdModel.cpp)
+    target_include_directories(recon_session_test PRIVATE src/platform)
+    target_compile_definitions(recon_session_test PRIVATE USE_DESKTOP=1)
+    add_test(NAME recon_session_test COMMAND recon_session_test)
     add_executable(raw_wifi_test tests/raw_wifi_test.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
         src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp src/platform/RemoteIdDecoder.cpp src/platform/RemoteIdModel.cpp)
     target_include_directories(raw_wifi_test PRIVATE src/platform)

@@ -29,6 +29,7 @@ enum class AppPage {
     MapPacks,
     BluetoothCapture,
     CredentialImport,
+    ReconSessions,
 };
 
 std::string saved_gps_id();

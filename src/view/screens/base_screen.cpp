@@ -19,8 +19,9 @@
 namespace screen {
 namespace {
 bool guide_key(std::string_view token) {
-    static constexpr std::array<std::string_view, 15> names = {
-        "F", "X", "Z", "C", "D", "M", "P", "B", "T", "L", "H", "A", "U", "W", "ESC"
+    static constexpr std::array<std::string_view, 20> names = {
+        "F", "X", "Z", "C", "D", "M", "P", "B", "T", "L", "H", "A", "U", "W", "ESC",
+        "S", "O", "I", "R", "V"
     };
     auto is_name = [&](std::string_view name) {
         if (name == "Enter" || name == "ENTER" || name == "Esc" ||

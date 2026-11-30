@@ -175,7 +175,8 @@ int main() {
     select_index(menu, 2);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
-                               MarauderMenuAction::OpenWardriveFiles, MarauderMenuAction::OpenPortalFiles,
+                               MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenWardriveFiles,
+                               MarauderMenuAction::OpenPortalFiles,
                                MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();
     select_index(menu, 3);
