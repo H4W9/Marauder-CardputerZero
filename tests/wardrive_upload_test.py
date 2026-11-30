@@ -18,7 +18,9 @@ def test_conversion():
                           '2026-11-27T12:00:02Z,WiFi,"AA:BB:CC:DD:EE:00",Invalid,6,-50,WPA2,,999,-73.5,2437\n')
         assert module["convert"](source, target) == 2
         with target.open(newline="") as file:
-            assert file.readline().startswith("WigleWifi-1.6,")
+            header = file.readline()
+            assert header.startswith("WigleWifi-1.6,")
+            assert "model=CardputerZero" in header and "brand=Marauder" in header
             rows = list(csv.DictReader(file))
         assert rows[0]["SSID"] == "Cafe, East" and rows[0]["Frequency"] == "5975"
         assert rows[0]["Type"] == "WIFI" and rows[1]["Type"] == "BLE"

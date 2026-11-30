@@ -35,6 +35,7 @@ struct WifiNetwork {
     int rssi{0};
     bool has_rssi{};
     unsigned frames{};
+    std::uint32_t last_seen{};
     std::vector<Client> clients;
     bool channel_advertised{false};
     bool beacon_ssid_hidden{};

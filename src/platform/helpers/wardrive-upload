@@ -36,7 +36,7 @@ def convert(source, target):
         if not modern and not legacy:
             raise ValueError("Unsupported wardrive log")
         version = app_version()
-        dst.write(f"WigleWifi-1.6,appRelease={version},model=Cardputer Zero,release={version},device=Cardputer Zero,display=LCD,board=Cardputer Zero,brand=M5Stack\n")
+        dst.write(f"WigleWifi-1.6,appRelease={version},model=CardputerZero,release={version},device=CardputerZero,display=LCD,board=Cardputer Zero,brand=Marauder\n")
         writer = csv.writer(dst)
         writer.writerow(COLUMNS)
         for row in reader:

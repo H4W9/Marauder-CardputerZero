@@ -167,6 +167,30 @@ private:
             if (!long_pressed) view_model_.credential_key(key);
             return true;
         }
+        if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_search_editing()) {
+            if (!long_pressed) view_model_.wifi_search_key(key);
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::BluetoothCapture && view_model_.bluetooth_search_editing()) {
+            if (!long_pressed) view_model_.bluetooth_search_key(key);
+            return true;
+        }
+        if (!long_pressed && (key == 's' || key == 'S')) {
+            if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_view() == 0) {
+                view_model_.wifi_begin_search(); return true;
+            }
+            if (view_model_.current_page() == model::AppPage::BluetoothCapture && view_model_.bluetooth_view() == 2) {
+                view_model_.bluetooth_begin_search(); return true;
+            }
+        }
+        if (!long_pressed && (key == 'o' || key == 'O')) {
+            if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_view() == 0) {
+                view_model_.wifi_cycle_sort(); return true;
+            }
+            if (view_model_.current_page() == model::AppPage::BluetoothCapture && view_model_.bluetooth_view() == 2) {
+                view_model_.bluetooth_cycle_sort(); return true;
+            }
+        }
         if ((key == 'b' || key == 'B') && view_model_.current_page() == model::AppPage::WifiScan) {
             if (!long_pressed && view_model_.scanning()) {
                 view_model_.toggle_list_builder();
