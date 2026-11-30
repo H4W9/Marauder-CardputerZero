@@ -9,6 +9,12 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 namespace fs = std::filesystem;
@@ -30,8 +36,10 @@ void put(const fs::path& path, const std::string& value) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace platform::portal;
+    if (argc > 1 && std::string(argv[1]).rfind("--portal-", 0) == 0)
+        return portal_helper_main(argc, argv);
     const auto scratch = fs::temp_directory_path() /
         ("marauder-portal-storage-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -174,6 +182,236 @@ int main() {
     assert(!delete_local_html("../index.HTML", paths).ok);
     assert(delete_local_html("index.HTML", paths).ok);
     assert(!fs::exists(local));
+
+    // Credential imports accept only exact root files with one printable line.
+    const auto config = home / ".config" / "marauder-cardputerzero";
+    put(mount / "wigle_api_name", "account-name");
+    put(mount / "wigle_token_key", "token-value\n");
+    put(mount / "wdg_wars_api_key", "wdg-value\r\n");
+    auto inspected = inspect_credentials(*portal_drive, paths);
+    assert(inspected.ok && inspected.found_mask == kAllCredentialFields);
+    for (const auto& field : inspected.fields) assert(field.found);
+    auto isolated_inspection = inspect_credentials_isolated(*portal_drive, paths, 5);
+    assert(isolated_inspection.ok && isolated_inspection.found_mask == kAllCredentialFields);
+    auto credentials = import_credentials(*portal_drive, paths);
+    assert(credentials.ok && credentials.found == 3 && credentials.imported == 3);
+    assert(credentials.message.find("account-name") == std::string::npos);
+    assert(credentials.message.find("token-value") == std::string::npos);
+    assert(contents(config / "wigle-api-name") == "account-name");
+    assert(contents(config / "wigle-api-token") == "token-value");
+    assert(contents(config / "wdgwars-api-key") == "wdg-value");
+    auto isolated = import_credentials_isolated(*portal_drive, paths, kAllCredentialFields, 5);
+    assert(isolated.ok && isolated.found == 3 && isolated.imported == 3);
+    assert(isolated.message.find("account-name") == std::string::npos);
+    assert(isolated.message.find("token-value") == std::string::npos);
+    struct stat credential_status {}, directory_status {};
+    assert(::stat((config / "wigle-api-name").c_str(), &credential_status) == 0);
+    assert((credential_status.st_mode & 0777) == 0600);
+    assert(::stat(config.c_str(), &directory_status) == 0);
+    assert((directory_status.st_mode & 0777) == 0700);
+
+    // Every commit boundary rolls all credentials back, including directory sync failure.
+    put(mount / "wigle_api_name", "transaction-new-name");
+    put(mount / "wigle_token_key", "transaction-new-token");
+    put(mount / "wdg_wars_api_key", "transaction-new-wdg");
+    const char* destinations[] = {"wigle-api-name", "wigle-api-token", "wdgwars-api-key"};
+    const char* old_values[] = {"account-name", "token-value", "wdg-value"};
+    const auto assert_transaction_old = [&] {
+        assert(contents(config / "wigle-api-name") == "account-name");
+        assert(contents(config / "wigle-api-token") == "token-value");
+        assert(contents(config / "wdgwars-api-key") == "wdg-value");
+        for (const char* name : {"wigle-api-name", "wigle-api-token", "wdgwars-api-key"}) {
+            struct stat status {};
+            assert(::stat((config / name).c_str(), &status) == 0);
+            assert((status.st_mode & 0777) == 0600);
+        }
+        assert(!fs::exists(config / ".credential-import-journal"));
+        for (const auto& item : fs::directory_iterator(config)) {
+            const auto name = item.path().filename().string();
+            assert(name == ".credential-import-lock" || name.rfind(".credential-import-", 0) != 0);
+        }
+        struct stat lock_status {};
+        assert(::lstat((config / ".credential-import-lock").c_str(), &lock_status) == 0);
+        assert(S_ISREG(lock_status.st_mode) && (lock_status.st_mode & 0777) == 0600);
+    };
+    for (const char* step : {"1", "2", "3"}) {
+        assert(::setenv("MARAUDER_TEST_CREDENTIAL_FAIL_AFTER_RENAME", step, 1) == 0);
+        assert(!import_credentials(*portal_drive, paths).ok);
+        assert(::unsetenv("MARAUDER_TEST_CREDENTIAL_FAIL_AFTER_RENAME") == 0);
+        assert_transaction_old();
+    }
+    assert(::setenv("MARAUDER_TEST_CREDENTIAL_FAIL_DIRECTORY_FSYNC", "1", 1) == 0);
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert(::unsetenv("MARAUDER_TEST_CREDENTIAL_FAIL_DIRECTORY_FSYNC") == 0);
+    assert_transaction_old();
+
+    // A timed-out helper is killed, reaped, and recovered from its journal.
+    assert(::setenv("MARAUDER_TEST_CREDENTIAL_PAUSE_AFTER_RENAME", "1", 1) == 0);
+    const auto timed_out = import_credentials_isolated(*portal_drive, paths, kAllCredentialFields, 1);
+    assert(!timed_out.ok && timed_out.message.find("timed out") != std::string::npos);
+    assert(::unsetenv("MARAUDER_TEST_CREDENTIAL_PAUSE_AFTER_RENAME") == 0);
+    assert_transaction_old();
+
+    // Concurrent imports serialize: a contender neither recovers nor deletes the active transaction.
+    const pid_t concurrent_child = ::fork();
+    assert(concurrent_child >= 0);
+    if (concurrent_child == 0) {
+        ::setenv("MARAUDER_TEST_CREDENTIAL_PAUSE_AFTER_RENAME", "1", 1);
+        const auto result = import_credentials(*portal_drive, paths);
+        _exit(result.ok ? 0 : 2);
+    }
+    bool journal_visible = false;
+    for (unsigned attempt = 0; attempt < 300; ++attempt) {
+        if (fs::exists(config / ".credential-import-journal")) { journal_visible = true; break; }
+        ::usleep(10000);
+    }
+    assert(journal_visible);
+    const auto contention_started = std::chrono::steady_clock::now();
+    const auto contended = import_credentials(*portal_drive, paths);
+    const auto contention_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - contention_started).count();
+    assert(!contended.ok && contention_ms >= 1500 && contention_ms < 5000);
+    assert(fs::exists(config / ".credential-import-journal"));
+    assert(contents(config / "wigle-api-name") == "transaction-new-name");
+    assert(::kill(concurrent_child, SIGKILL) == 0);
+    int concurrent_status{};
+    while (::waitpid(concurrent_child, &concurrent_status, 0) < 0 && errno == EINTR) {}
+    assert(import_credentials(*portal_drive, paths).ok);
+    assert(contents(config / "wigle-api-name") == "transaction-new-name");
+    assert(contents(config / "wigle-api-token") == "transaction-new-token");
+    assert(contents(config / "wdgwars-api-key") == "transaction-new-wdg");
+    for (std::size_t i = 0; i < 3; ++i) {
+        put(config / destinations[i], old_values[i]);
+        ::chmod((config / destinations[i]).c_str(), 0600);
+    }
+    assert_transaction_old();
+
+    // The lock itself must be a private regular file; symlinks and directories are rejected.
+    fs::remove(config / ".credential-import-lock");
+    const auto outside_lock = scratch / "outside-lock";
+    put(outside_lock, "outside-safe");
+    fs::create_symlink(outside_lock, config / ".credential-import-lock");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert(contents(outside_lock) == "outside-safe");
+    fs::remove(config / ".credential-import-lock");
+    fs::create_directory(config / ".credential-import-lock");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    fs::remove(config / ".credential-import-lock");
+
+    // A destination that did not exist before the transaction is removed on rollback.
+    fs::remove(config / "wdgwars-api-key");
+    assert(::setenv("MARAUDER_TEST_CREDENTIAL_FAIL_AFTER_RENAME", "3", 1) == 0);
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert(::unsetenv("MARAUDER_TEST_CREDENTIAL_FAIL_AFTER_RENAME") == 0);
+    assert(contents(config / "wigle-api-name") == "account-name");
+    assert(contents(config / "wigle-api-token") == "token-value");
+    assert(!fs::exists(config / "wdgwars-api-key"));
+    put(config / "wdgwars-api-key", "wdg-value");
+    ::chmod((config / "wdgwars-api-key").c_str(), 0600);
+
+    // A journal left by a killed helper is rolled back before source validation.
+    std::string journal;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto temporary = ".credential-import-999-1-new-" + std::to_string(i);
+        const auto backup = ".credential-import-999-1-old-" + std::to_string(i);
+        put(config / temporary, "staged-secret");
+        put(config / backup, old_values[i]);
+        ::chmod((config / temporary).c_str(), 0600);
+        ::chmod((config / backup).c_str(), 0600);
+        journal += std::string(destinations[i]) + " " + temporary + " " + backup + " 1\n";
+    }
+    put(config / "wigle-api-name", "partially-committed");
+    ::chmod((config / "wigle-api-name").c_str(), 0600);
+    put(config / ".credential-import-journal", journal);
+    ::chmod((config / ".credential-import-journal").c_str(), 0600);
+    put(mount / "wigle_token_key", "invalid source with spaces");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert_transaction_old();
+
+    // Journal fields cannot escape the credential directory.
+    const auto traversal_target = scratch / "journal-traversal-target";
+    put(traversal_target, "outside-safe");
+    put(config / ".credential-import-journal",
+        "wigle-api-name ../journal-traversal-target .credential-import-1-1-old-0 1\n");
+    ::chmod((config / ".credential-import-journal").c_str(), 0600);
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert(contents(traversal_target) == "outside-safe");
+    fs::remove(config / ".credential-import-journal");
+
+    // Selection imports only the marked credential and preserves the others.
+    put(mount / "wigle_api_name", "selected-name");
+    put(mount / "wigle_token_key", "unselected-token");
+    credentials = import_credentials(*portal_drive, paths, kCredentialWigleApiName);
+    assert(credentials.ok && credentials.found == 1 && credentials.imported == 1);
+    assert(contents(config / "wigle-api-name") == "selected-name");
+    assert(contents(config / "wigle-api-token") == "token-value");
+
+    // Missing files preserve existing values while present files are replaced.
+    fs::remove(mount / "wigle_token_key");
+    put(mount / "wigle_api_name", "updated-name");
+    fs::remove(mount / "wdg_wars_api_key");
+    credentials = import_credentials(*portal_drive, paths);
+    assert(credentials.ok && credentials.imported == 1);
+    assert(contents(config / "wigle-api-name") == "updated-name");
+    assert(contents(config / "wigle-api-token") == "token-value");
+    assert(contents(config / "wdgwars-api-key") == "wdg-value");
+
+    // Invalid input is rejected before any of the present files are installed.
+    put(mount / "wigle_api_name", "must-not-install");
+    put(mount / "wigle_token_key", "two\nlines");
+    credentials = import_credentials(*portal_drive, paths);
+    assert(!credentials.ok && contents(config / "wigle-api-name") == "updated-name");
+    assert(credentials.message.find("two") == std::string::npos);
+    put(mount / "wigle_token_key", "");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    put(mount / "wigle_token_key", "lone-cr\r");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    put(mount / "wigle_token_key", std::string(513, 'x'));
+    assert(!import_credentials(*portal_drive, paths).ok);
+    put(mount / "wigle_token_key", std::string(512, 'x') + "\r\n");
+    assert(import_credentials(*portal_drive, paths).ok);
+    assert(contents(config / "wigle-api-token").size() == 512);
+    put(mount / "wigle_token_key", "has space");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    put(mount / "wigle_token_key", std::string("bad") + char(0x7f));
+    assert(!import_credentials(*portal_drive, paths).ok);
+
+    fs::remove(mount / "wigle_token_key");
+    fs::create_symlink(mount / "wigle_api_name", mount / "wigle_token_key");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    fs::remove(mount / "wigle_token_key");
+    fs::create_directory(mount / "wigle_token_key");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    fs::remove(mount / "wigle_token_key");
+    fs::remove(mount / "wigle_api_name");
+
+    // No exact root files is a successful no-op, including similarly named subdirectory files.
+    fs::create_directories(mount / "credentials");
+    put(mount / "credentials" / "wigle_api_name", "nested-value");
+    credentials = import_credentials(*portal_drive, paths);
+    assert(credentials.ok && credentials.found == 0 && credentials.imported == 0);
+    assert(contents(config / "wigle-api-name") == "must-not-install");
+
+    // Destination symlinks and stale/hot-swapped mount identity are rejected.
+    const auto outside_credential = scratch / "outside-credential";
+    put(outside_credential, "outside-safe");
+    fs::remove(config / "wigle-api-name");
+    fs::create_symlink(outside_credential, config / "wigle-api-name");
+    put(mount / "wigle_api_name", "replacement");
+    assert(!import_credentials(*portal_drive, paths).ok);
+    assert(contents(outside_credential) == "outside-safe");
+    fs::remove(config / "wigle-api-name");
+    put(config / "wigle-api-name", "restored");
+    ::chmod((config / "wigle-api-name").c_str(), 0644);
+    assert(import_credentials(*portal_drive, paths).ok);
+    assert(::stat((config / "wigle-api-name").c_str(), &credential_status) == 0);
+    assert((credential_status.st_mode & 0777) == 0600);
+    put(mountinfo, replaced_mountinfo);
+    assert(!import_credentials(*portal_drive, paths).ok);
+    put(mountinfo, original_mountinfo);
+    auto stale_mount = *portal_drive;
+    stale_mount.disk_sequence = "changed";
+    assert(!import_credentials(stale_mount, paths).ok);
 
     const auto unsafe_home = scratch / "unsafe-home";
     fs::create_directories(unsafe_home);

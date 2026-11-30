@@ -263,6 +263,7 @@ void BaseModel::toggle_page() {
         case AppPage::GpsTool:
         case AppPage::MapPacks:
         case AppPage::BluetoothCapture:
+        case AppPage::CredentialImport:
         case AppPage::Diagnostics:
             current_page_ = AppPage::Dashboard;
             break;

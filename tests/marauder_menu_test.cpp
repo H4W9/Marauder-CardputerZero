@@ -182,6 +182,7 @@ int main() {
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::UploadPolicy, MarauderMenuAction::WigleName,
                                MarauderMenuAction::WigleToken, MarauderMenuAction::WdgKey,
+                               MarauderMenuAction::ImportCredentials,
                                MarauderMenuAction::CheckWigle, MarauderMenuAction::CheckWdg},
                         failure, 100)) return failure;
     menu.back();

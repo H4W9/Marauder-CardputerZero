@@ -14,6 +14,7 @@
 #include <sstream>
 #include <set>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <thread>
@@ -235,6 +236,328 @@ bool write_all(int fd, const char* data, std::size_t size) {
         size -= static_cast<std::size_t>(written);
     }
     return true;
+}
+
+bool same_mount(const UsbMount& expected, const Paths& paths) {
+    if (expected.mount_id.empty() || expected.device_id.empty() || expected.disk_sequence.empty()) return false;
+    const auto mounted = usb_mounts(paths);
+    return std::any_of(mounted.begin(), mounted.end(), [&](const auto& item) {
+        return item.interface == expected.interface && item.mount_path == expected.mount_path &&
+               item.mount_id == expected.mount_id && item.device_id == expected.device_id &&
+               item.disk_sequence == expected.disk_sequence;
+    });
+}
+
+Fd open_config_directory(const Paths& paths) {
+    Fd current;
+    bool add_dot_config = true;
+    if (paths.home.empty()) {
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+            current = Fd(::open(xdg, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+            add_dot_config = false;
+        }
+    }
+    if (!current) {
+        const auto home = configured_home(paths);
+        if (home.empty()) return {};
+        current = Fd(::open(home.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    }
+    if (!current) return {};
+    const auto descend = [&](const char* component) {
+        int next = ::openat(current.get(), component, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (next < 0 && errno == ENOENT) {
+            if (::mkdirat(current.get(), component, 0700) != 0 && errno != EEXIST) return false;
+            next = ::openat(current.get(), component, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        }
+        if (next < 0) return false;
+        current = Fd(next);
+        return true;
+    };
+    if (add_dot_config && !descend(".config")) return {};
+    if (!descend("marauder-cardputerzero")) return {};
+    if (::fchmod(current.get(), 0700) != 0) return {};
+    return current;
+}
+
+struct CredentialSpec { const char* source; const char* destination; std::uint32_t mask; };
+constexpr CredentialSpec kCredentials[] = {
+    {"wigle_api_name", "wigle-api-name", kCredentialWigleApiName},
+    {"wigle_token_key", "wigle-api-token", kCredentialWigleTokenKey},
+    {"wdg_wars_api_key", "wdgwars-api-key", kCredentialWdgWarsApiKey},
+};
+
+bool valid_credential_bytes(const std::string& raw, std::string& value) {
+    std::size_t end = raw.size();
+    if (end >= 2 && raw[end - 2] == '\r' && raw[end - 1] == '\n') end -= 2;
+    else if (end >= 1 && raw[end - 1] == '\n') --end;
+    const auto newline = raw.find_first_of("\r\n");
+    if (end == 0 || end > 512 || (newline != std::string::npos && newline != end)) return false;
+    if (!std::all_of(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(end), [](unsigned char c) {
+            return c >= 33 && c <= 126;
+        })) return false;
+    value.assign(raw.data(), end);
+    return true;
+}
+
+bool same_file(const struct stat& before, const struct stat& after) {
+    return before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+           before.st_mode == after.st_mode && before.st_size == after.st_size &&
+           before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
+           before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
+           before.st_ctim.tv_sec == after.st_ctim.tv_sec &&
+           before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+}
+
+constexpr const char* kCredentialJournal = ".credential-import-journal";
+constexpr const char* kCredentialLock = ".credential-import-lock";
+constexpr unsigned kCredentialLockAttempts = 200;
+
+struct CredentialTransactionEntry {
+    std::string destination, temporary, backup;
+    bool existed{};
+};
+
+bool credential_destination(const std::string& name) {
+    return std::any_of(std::begin(kCredentials), std::end(kCredentials), [&](const auto& item) {
+        return name == item.destination;
+    });
+}
+
+bool generated_credential_name(const std::string& name) {
+    constexpr const char* prefix = ".credential-import-";
+    if (name.rfind(prefix, 0) != 0 || name.size() <= std::strlen(prefix) || name.size() > 120 ||
+        name.find('/') != std::string::npos || name == kCredentialJournal || name == kCredentialLock)
+        return false;
+    return std::all_of(name.begin() + static_cast<std::ptrdiff_t>(std::strlen(prefix)), name.end(),
+                       [](unsigned char c) { return std::isalnum(c) || c == '-'; });
+}
+
+bool generated_credential_role(const std::string& name, const char* role) {
+    if (!generated_credential_name(name)) return false;
+    constexpr const char* prefix = ".credential-import-";
+    const auto marker = name.rfind(role);
+    const auto start = std::strlen(prefix);
+    if (marker == std::string::npos || marker <= start) return false;
+    const auto identity = name.substr(start, marker - start);
+    const auto separator = identity.find('-');
+    if (separator == std::string::npos || separator == 0 || separator + 1 == identity.size() ||
+        identity.find('-', separator + 1) != std::string::npos ||
+        !std::all_of(identity.begin(), identity.end(), [](unsigned char c) {
+            return std::isdigit(c) || c == '-';
+        })) return false;
+    const auto index = marker + std::strlen(role);
+    return index + 1 == name.size() && name[index] >= '0' &&
+           name[index] < '0' + static_cast<char>(std::size(kCredentials));
+}
+
+Fd acquire_credential_lock(int directory) {
+    Fd lock(::openat(directory, kCredentialLock,
+                     O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!lock) return {};
+    struct stat status {};
+    if (::fstat(lock.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+        ::fchmod(lock.get(), 0600) != 0) return {};
+    for (unsigned attempt = 0; attempt < kCredentialLockAttempts; ++attempt) {
+        if (::flock(lock.get(), LOCK_EX | LOCK_NB) == 0) return lock;
+        if (errno != EINTR && errno != EWOULDBLOCK && errno != EAGAIN) return {};
+        ::usleep(10000);
+    }
+    return {};
+}
+
+bool read_credential_journal(int directory, std::vector<CredentialTransactionEntry>& entries) {
+    Fd journal(::openat(directory, kCredentialJournal, O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!journal) return false;
+    struct stat status {};
+    if (::fstat(journal.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+        status.st_size <= 0 || status.st_size > 4096) return false;
+    std::string payload(static_cast<std::size_t>(status.st_size), char{});
+    std::size_t offset = 0;
+    while (offset < payload.size()) {
+        const auto count = ::read(journal.get(), payload.data() + offset, payload.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        offset += static_cast<std::size_t>(count);
+    }
+    std::istringstream lines(payload);
+    std::string line;
+    std::set<std::string> destinations;
+    std::set<std::string> generated_names;
+    while (std::getline(lines, line)) {
+        if (line.empty()) continue;
+        std::istringstream fields(line);
+        CredentialTransactionEntry entry;
+        unsigned existed{};
+        std::string extra;
+        if (!(fields >> entry.destination >> entry.temporary >> entry.backup >> existed) ||
+            (fields >> extra) || existed > 1 || !credential_destination(entry.destination) ||
+            !generated_credential_role(entry.temporary, "-new-") ||
+            !generated_credential_role(entry.backup, "-old-") ||
+            !destinations.insert(entry.destination).second ||
+            !generated_names.insert(entry.temporary).second ||
+            !generated_names.insert(entry.backup).second) return false;
+        entry.existed = existed != 0;
+        entries.push_back(std::move(entry));
+    }
+    return !entries.empty() && entries.size() <= std::size(kCredentials);
+}
+
+void remove_generated_credential_files(int directory) {
+    const int duplicate = ::dup(directory);
+    if (duplicate < 0) return;
+    DIR* files = ::fdopendir(duplicate);
+    if (!files) { ::close(duplicate); return; }
+    while (auto* item = ::readdir(files)) {
+        const std::string name(item->d_name);
+        if (generated_credential_name(name)) ::unlinkat(directory, name.c_str(), 0);
+    }
+    ::closedir(files);
+}
+
+bool rollback_credential_transaction(int directory,
+                                     const std::vector<CredentialTransactionEntry>& entries) {
+    bool ok = true;
+    for (const auto& entry : entries) {
+        if (entry.existed) {
+            struct stat backup {};
+            if (::fstatat(directory, entry.backup.c_str(), &backup, AT_SYMLINK_NOFOLLOW) != 0 ||
+                !S_ISREG(backup.st_mode) ||
+                ::renameat(directory, entry.backup.c_str(), directory, entry.destination.c_str()) != 0)
+                ok = false;
+        } else if (::unlinkat(directory, entry.destination.c_str(), 0) != 0 && errno != ENOENT) {
+            ok = false;
+        }
+        ::unlinkat(directory, entry.temporary.c_str(), 0);
+        ::unlinkat(directory, entry.backup.c_str(), 0);
+    }
+    if (::unlinkat(directory, kCredentialJournal, 0) != 0 && errno != ENOENT) ok = false;
+    if (::fsync(directory) != 0) ok = false;
+    return ok;
+}
+
+bool recover_credential_transaction(int directory) {
+    struct stat journal {};
+    if (::fstatat(directory, kCredentialJournal, &journal, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT) return false;
+        remove_generated_credential_files(directory);
+        return ::fsync(directory) == 0;
+    }
+    if (!S_ISREG(journal.st_mode)) return false;
+    std::vector<CredentialTransactionEntry> entries;
+    if (!read_credential_journal(directory, entries)) return false;
+    return rollback_credential_transaction(directory, entries);
+}
+
+unsigned credential_failure_after_rename() {
+    const char* value = std::getenv("MARAUDER_TEST_CREDENTIAL_FAIL_AFTER_RENAME");
+    if (!value || !*value) return 0;
+    char* end{};
+    const auto parsed = std::strtoul(value, &end, 10);
+    return end && !*end && parsed <= std::size(kCredentials) ? static_cast<unsigned>(parsed) : 0;
+}
+
+unsigned credential_pause_after_rename() {
+    const char* value = std::getenv("MARAUDER_TEST_CREDENTIAL_PAUSE_AFTER_RENAME");
+    if (!value || !*value) return 0;
+    char* end{};
+    const auto parsed = std::strtoul(value, &end, 10);
+    return end && !*end && parsed <= std::size(kCredentials) ? static_cast<unsigned>(parsed) : 0;
+}
+
+bool credential_directory_sync_failure() {
+    const char* value = std::getenv("MARAUDER_TEST_CREDENTIAL_FAIL_DIRECTORY_FSYNC");
+    return value && std::strcmp(value, "1") == 0;
+}
+
+template <typename Pending>
+bool install_credentials_transaction(int directory, const std::vector<Pending>& pending) {
+    if (!recover_credential_transaction(directory)) return false;
+    static std::atomic<unsigned long> sequence{0};
+    const auto transaction = std::to_string(::getpid()) + "-" +
+                             std::to_string(sequence.fetch_add(1));
+    std::vector<CredentialTransactionEntry> entries;
+    entries.reserve(pending.size());
+    for (std::size_t index = 0; index < pending.size(); ++index) {
+        CredentialTransactionEntry entry;
+        entry.destination = pending[index].destination;
+        entry.temporary = ".credential-import-" + transaction + "-new-" + std::to_string(index);
+        entry.backup = ".credential-import-" + transaction + "-old-" + std::to_string(index);
+        struct stat existing {};
+        if (::fstatat(directory, entry.destination.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (!S_ISREG(existing.st_mode)) return false;
+            entry.existed = true;
+        } else if (errno != ENOENT) return false;
+        Fd output(::openat(directory, entry.temporary.c_str(),
+                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+        if (!output || ::fchmod(output.get(), 0600) != 0 ||
+            !write_all(output.get(), pending[index].value.data(), pending[index].value.size()) ||
+            ::fsync(output.get()) != 0) {
+            ::unlinkat(directory, entry.temporary.c_str(), 0);
+            for (const auto& staged : entries) ::unlinkat(directory, staged.temporary.c_str(), 0);
+            return false;
+        }
+        entries.push_back(std::move(entry));
+    }
+    for (const auto& entry : entries) {
+        if (!entry.existed) continue;
+        if (::linkat(directory, entry.destination.c_str(), directory, entry.backup.c_str(), 0) != 0) {
+            rollback_credential_transaction(directory, entries);
+            return false;
+        }
+        Fd backup(::openat(directory, entry.backup.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+        struct stat status {};
+        if (!backup || ::fstat(backup.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+            ::fchmod(backup.get(), 0600) != 0 || ::fsync(backup.get()) != 0) {
+            rollback_credential_transaction(directory, entries);
+            return false;
+        }
+    }
+    if (::fsync(directory) != 0) { rollback_credential_transaction(directory, entries); return false; }
+    std::string journal_payload;
+    for (const auto& entry : entries) {
+        journal_payload += entry.destination + " " + entry.temporary + " " + entry.backup + " " +
+                           (entry.existed ? "1" : "0");
+        journal_payload.push_back('\n');
+    }
+    Fd journal(::openat(directory, kCredentialJournal,
+                        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!journal || ::fchmod(journal.get(), 0600) != 0 ||
+        !write_all(journal.get(), journal_payload.data(), journal_payload.size()) ||
+        ::fsync(journal.get()) != 0 || ::fsync(directory) != 0) {
+        rollback_credential_transaction(directory, entries);
+        return false;
+    }
+    journal = Fd();
+    const unsigned fail_after = credential_failure_after_rename();
+    const unsigned pause_after = credential_pause_after_rename();
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        if (::renameat(directory, entry.temporary.c_str(), directory, entry.destination.c_str()) != 0) {
+            rollback_credential_transaction(directory, entries);
+            return false;
+        }
+        if (pause_after == index + 1) ::sleep(30);
+        if (fail_after == index + 1) { rollback_credential_transaction(directory, entries); return false; }
+    }
+    if (credential_directory_sync_failure() || ::fsync(directory) != 0) {
+        rollback_credential_transaction(directory, entries);
+        return false;
+    }
+    if (::unlinkat(directory, kCredentialJournal, 0) != 0 || ::fsync(directory) != 0) {
+        rollback_credential_transaction(directory, entries);
+        return false;
+    }
+    for (const auto& entry : entries) ::unlinkat(directory, entry.backup.c_str(), 0);
+    remove_generated_credential_files(directory);
+    ::fsync(directory);
+    return true;
+}
+
+void cleanup_credential_temps(pid_t, const Paths& paths) {
+    Fd directory = open_config_directory(paths);
+    if (!directory) return;
+    Fd credential_lock = acquire_credential_lock(directory.get());
+    if (credential_lock) recover_credential_transaction(directory.get());
 }
 
 } // namespace
@@ -512,6 +835,210 @@ Result import_html_isolated(const UsbMount& mount, const std::string& name,
     return {true, message.empty() ? "Portal imported" : message};
 }
 
+CredentialInspectResult inspect_credentials(const UsbMount& mount, const Paths& paths) {
+    CredentialInspectResult result;
+    for (std::size_t i = 0; i < result.fields.size(); ++i)
+        result.fields[i].name = kCredentials[i].source;
+    if (!same_mount(mount, paths)) {
+        result.message = "USB storage changed or was removed";
+        return result;
+    }
+    Fd source_root(::open(mount.mount_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!source_root) { result.message = "USB mount is unavailable"; return result; }
+    for (std::size_t i = 0; i < result.fields.size(); ++i) {
+        struct stat status {};
+        if (::fstatat(source_root.get(), kCredentials[i].source, &status, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT) continue;
+            result.message = "Could not inspect USB credential files";
+            return result;
+        }
+        if (!S_ISREG(status.st_mode)) {
+            result.message = "USB credential source is not a regular file";
+            return result;
+        }
+        result.fields[i].found = true;
+        result.found_mask |= kCredentials[i].mask;
+    }
+    if (!same_mount(mount, paths)) {
+        result.message = "USB storage changed during inspection";
+        return result;
+    }
+    result.ok = true;
+    result.message = result.found_mask ? "Select credentials to import" : "No credential files found";
+    return result;
+}
+
+CredentialImportResult import_credentials(const UsbMount& mount, const Paths& paths,
+                                           std::uint32_t selected_mask) {
+    selected_mask &= kAllCredentialFields;
+    if (!selected_mask) return {true, "No credentials selected", 0, 0};
+    if (!same_mount(mount, paths)) return {false, "USB storage changed or was removed", 0, 0};
+    Fd destination = open_config_directory(paths);
+    if (!destination) return {false, "Could not open credential storage safely", 0, 0};
+    Fd credential_lock = acquire_credential_lock(destination.get());
+    if (!credential_lock || !recover_credential_transaction(destination.get()))
+        return {false, "Could not recover credential storage safely", 0, 0};
+    Fd source_root(::open(mount.mount_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!source_root) return {false, "USB mount is unavailable", 0, 0};
+
+    struct Pending { const char* destination; std::string value; };
+    std::vector<Pending> pending;
+    for (const auto& spec : kCredentials) {
+        if (!(selected_mask & spec.mask)) continue;
+        struct stat listed {};
+        if (::fstatat(source_root.get(), spec.source, &listed, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT) continue;
+            return {false, "Could not inspect USB credential files", pending.size(), 0};
+        }
+        if (!S_ISREG(listed.st_mode))
+            return {false, "USB credential source is not a regular file", pending.size() + 1, 0};
+        if (listed.st_size <= 0 || listed.st_size > 514)
+            return {false, "USB credential file has invalid content", pending.size() + 1, 0};
+        Fd source(::openat(source_root.get(), spec.source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+        if (!source) return {false, "USB credential file is unavailable", pending.size() + 1, 0};
+        struct stat before {};
+        if (::fstat(source.get(), &before) != 0 || !S_ISREG(before.st_mode) ||
+            before.st_dev != listed.st_dev || before.st_ino != listed.st_ino)
+            return {false, "USB credential source changed", pending.size() + 1, 0};
+        std::string raw;
+        char buffer[515];
+        while (raw.size() < sizeof(buffer)) {
+            const ssize_t count = ::read(source.get(), buffer, sizeof(buffer) - raw.size());
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0) return {false, "Could not read USB credential file", pending.size() + 1, 0};
+            if (count == 0) break;
+            raw.append(buffer, static_cast<std::size_t>(count));
+        }
+        char extra{};
+        ssize_t extra_count;
+        do { extra_count = ::read(source.get(), &extra, 1); } while (extra_count < 0 && errno == EINTR);
+        struct stat after {};
+        if (extra_count != 0 || ::fstat(source.get(), &after) != 0 || !same_file(before, after))
+            return {false, "USB credential source changed or is too large", pending.size() + 1, 0};
+        std::string value;
+        if (!valid_credential_bytes(raw, value))
+            return {false, "USB credential file has invalid content", pending.size() + 1, 0};
+        pending.push_back({spec.destination, std::move(value)});
+    }
+    if (!same_mount(mount, paths))
+        return {false, "USB storage changed during credential import", pending.size(), 0};
+    if (pending.empty()) return {true, "No USB credential files found", 0, 0};
+
+    for (const auto& item : pending) {
+        struct stat status {};
+        if (::fstatat(destination.get(), item.destination, &status, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (!S_ISREG(status.st_mode))
+                return {false, "Credential destination is not a regular file", pending.size(), 0};
+        } else if (errno != ENOENT) {
+            return {false, "Could not validate credential destination", pending.size(), 0};
+        }
+    }
+    if (!install_credentials_transaction(destination.get(), pending))
+        return {false, "Could not store imported credentials", pending.size(), 0};
+    return {true, pending.size() == 1 ? "Imported 1 credential" :
+            "Imported " + std::to_string(pending.size()) + " credentials", pending.size(), pending.size()};
+}
+
+namespace {
+struct CredentialResponse { std::uint32_t magic, ok, found_mask, imported; };
+
+CredentialResponse credential_helper(const UsbMount& mount, const Paths& paths,
+                                     std::uint32_t selected_mask, bool inspect,
+                                     unsigned timeout_seconds, std::string& error) {
+    int output_pipe[2]{};
+    if (::pipe(output_pipe) != 0) { error = "Could not create credential worker pipe"; return {}; }
+    const pid_t child = ::fork();
+    if (child < 0) {
+        ::close(output_pipe[0]); ::close(output_pipe[1]);
+        error = "Could not start credential worker";
+        return {};
+    }
+    if (child == 0) {
+        ::close(output_pipe[0]);
+        ::dup2(output_pipe[1], STDOUT_FILENO);
+        ::close(output_pipe[1]);
+        const int null_fd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (null_fd >= 0) { ::dup2(null_fd, STDERR_FILENO); if (null_fd != STDERR_FILENO) ::close(null_fd); }
+        const auto home = paths.home.string();
+        const auto selection = std::to_string(selected_mask & kAllCredentialFields);
+        ::execl("/proc/self/exe", "/proc/self/exe", "--portal-credential-helper",
+                inspect ? "inspect" : "import", selection.c_str(),
+                mount.interface.c_str(), mount.mount_path.c_str(), mount.mount_id.c_str(),
+                mount.device_id.c_str(), mount.disk_sequence.c_str(), paths.mountinfo.c_str(),
+                paths.sys_class_block.c_str(), paths.dev_disk_by_label.c_str(), paths.dev_root.c_str(),
+                home.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    ::close(output_pipe[1]);
+    int status{};
+    bool finished = false;
+    const unsigned attempts = std::max(1U, std::min(timeout_seconds, 300U) * 10U);
+    for (unsigned attempt = 0; attempt < attempts; ++attempt) {
+        const auto waited = ::waitpid(child, &status, WNOHANG);
+        if (waited == child) { finished = true; break; }
+        if (waited < 0 && errno != EINTR) break;
+        ::usleep(100000);
+    }
+    if (!finished) {
+        ::kill(child, SIGKILL);
+        for (unsigned attempt = 0; attempt < 20; ++attempt) {
+            const auto waited = ::waitpid(child, &status, WNOHANG);
+            if (waited == child) { finished = true; break; }
+            if (waited < 0 && errno != EINTR) break;
+            ::usleep(10000);
+        }
+        ::close(output_pipe[0]);
+        cleanup_credential_temps(child, paths);
+        if (!finished) reap_later(child);
+        error = inspect ? "Credential inspection timed out" : "Credential import timed out";
+        return {};
+    }
+    CredentialResponse response{};
+    std::size_t received = 0;
+    while (received < sizeof(response)) {
+        const auto count = ::read(output_pipe[0], reinterpret_cast<char*>(&response) + received,
+                                  sizeof(response) - received);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        received += static_cast<std::size_t>(count);
+    }
+    ::close(output_pipe[0]);
+    if (!WIFEXITED(status) || received != sizeof(response) || response.magic != 0x43524544U)
+        error = inspect ? "Credential inspection worker failed" : "Credential import worker failed";
+    else if (!response.ok || WEXITSTATUS(status) != 0)
+        error = inspect ? "USB credential inspection failed" : "USB credential import failed";
+    return response;
+}
+} // namespace
+
+CredentialInspectResult inspect_credentials_isolated(const UsbMount& mount, const Paths& paths,
+                                                      unsigned timeout_seconds) {
+    std::string error;
+    const auto response = credential_helper(mount, paths, 0, true, timeout_seconds, error);
+    CredentialInspectResult result;
+    for (std::size_t i = 0; i < result.fields.size(); ++i) {
+        result.fields[i].name = kCredentials[i].source;
+        result.fields[i].found = (response.found_mask & kCredentials[i].mask) != 0;
+    }
+    result.ok = error.empty() && response.ok;
+    result.found_mask = response.found_mask;
+    result.message = result.ok ? (result.found_mask ? "Select credentials to import" :
+                                  "No credential files found") : error;
+    return result;
+}
+
+CredentialImportResult import_credentials_isolated(const UsbMount& mount, const Paths& paths,
+                                                    std::uint32_t selected_mask,
+                                                    unsigned timeout_seconds) {
+    std::string error;
+    const auto response = credential_helper(mount, paths, selected_mask, false, timeout_seconds, error);
+    const auto found = static_cast<std::size_t>(__builtin_popcount(response.found_mask & kAllCredentialFields));
+    if (!error.empty() || !response.ok)
+        return {false, error.empty() ? "USB credential import failed" : error, found, response.imported};
+    return {true, response.imported == 1 ? "Imported 1 credential" :
+            "Imported " + std::to_string(response.imported) + " credentials", found, response.imported};
+}
+
 HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_seconds) {
     int output_pipe[2]{};
     if (::pipe(output_pipe) != 0) return {false, "Could not create listing worker pipe", {}};
@@ -586,6 +1113,30 @@ HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_
 }
 
 int portal_helper_main(int argc, char** argv) {
+    if (argc == 14 && std::string(argv[1]) == "--portal-credential-helper") {
+        std::uint32_t selection{};
+        try {
+            std::size_t consumed{};
+            selection = static_cast<std::uint32_t>(std::stoul(argv[3], &consumed));
+            if (consumed != std::strlen(argv[3]) || (selection & ~kAllCredentialFields)) return 64;
+        } catch (...) { return 64; }
+        UsbMount mount;
+        mount.interface = argv[4]; mount.mount_path = argv[5]; mount.mount_id = argv[6];
+        mount.device_id = argv[7]; mount.disk_sequence = argv[8];
+        Paths paths;
+        paths.mountinfo = argv[9]; paths.sys_class_block = argv[10];
+        paths.dev_disk_by_label = argv[11]; paths.dev_root = argv[12]; paths.home = argv[13];
+        const bool inspect = std::string(argv[2]) == "inspect";
+        if (!inspect && std::string(argv[2]) != "import") return 64;
+        const auto inspected = inspect_credentials(mount, paths);
+        CredentialImportResult imported;
+        if (!inspect && inspected.ok) imported = import_credentials(mount, paths, selection);
+        const bool ok = inspect ? inspected.ok : inspected.ok && imported.ok;
+        CredentialResponse response{0x43524544U, ok ? 1U : 0U, inspected.found_mask,
+                                    inspect ? 0U : static_cast<std::uint32_t>(imported.imported)};
+        write_all(STDOUT_FILENO, reinterpret_cast<const char*>(&response), sizeof(response));
+        return ok ? 0 : 2;
+    }
     if (argc == 7 && std::string(argv[1]) == "--portal-list-helper") {
         UsbMount mount;
         mount.interface = argv[2]; mount.mount_path = argv[3]; mount.mount_id = argv[4];
