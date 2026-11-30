@@ -31,6 +31,27 @@ struct HandshakeState {
     bool complete{};
     bool pmkid_seen{};
 };
+enum class StationEvidence : uint8_t { Downlink, Probe, Authentication, Association, Data };
+const char* station_evidence_label(StationEvidence evidence);
+struct StationObservation {
+    std::string mac;
+    std::string bssid;
+    int frequency_mhz{};
+    int rssi{};
+    bool has_rssi{};
+    bool transmitted{};
+    StationEvidence evidence{StationEvidence::Probe};
+};
+struct StationRecord {
+    std::string mac, vendor, bssid;
+    int frequency_mhz{}, rssi{};
+    bool has_rssi{};
+    StationEvidence evidence{StationEvidence::Downlink};
+    uint32_t frames{}, last_seen{};
+};
+bool merge_station(std::vector<StationRecord>& records, const StationObservation& observation,
+                   uint32_t now, std::size_t limit = 512,
+                   std::size_t protected_index = static_cast<std::size_t>(-1));
 struct FrameObservation {
     std::string bssid;
     std::string client;
@@ -43,6 +64,7 @@ struct FrameObservation {
     int rssi{};
     bool has_rssi{};
     bool client_transmitted{};
+    StationEvidence station_evidence{StationEvidence::Downlink};
     bool beacon{};
     bool beacon_frame{};
     bool hidden_ssid{};

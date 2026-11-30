@@ -448,8 +448,10 @@ public:
     bool list_builder_active() const { return wifi_list_builder_; }
     bool raw_session() const { return raw_session_; }
     bool raw_auto_hop() const { return raw_auto_hop_; }
-    const auto& station_refs() const { return station_refs_; }
+    const auto& stations() const { return stations_; }
     size_t station_cursor() const { return station_cursor_; }
+    bool station_global_action() const { return station_global_action_; }
+    int wifi_feed_frequency() const { return wifi_feed_frequency_; }
     const auto& probe_requests() const { return probe_requests_; }
     size_t probe_request_cursor() const { return probe_request_cursor_; }
     uint32_t raw_filter_mask() const { return raw_filter_mask_; }
@@ -504,6 +506,7 @@ private:
     void finish_wifi_scan_if_ready();
     bool resume_wifi_capture_for_target(int return_view);
     bool begin_wifi_fox_hunt(bool station);
+    bool begin_global_station_fox_hunt();
     bool begin_pineapple_fox_hunt();
     void begin_remote_fox_hunt();
     void stop_wifi_capture();
@@ -717,6 +720,7 @@ private:
     bool csa_entry_{};
     bool csa_from_operations_{};
     std::string wifi_feed_target_;
+    int wifi_feed_frequency_{};
     bool wifi_feed_station_{};
     std::deque<platform::wireless::FrameSummary> wifi_feed_frames_;
     std::deque<platform::wireless::FrameSummary> raw_feed_frames_;
@@ -746,9 +750,9 @@ private:
     FoxTarget fox_target_{FoxTarget::None};
     std::string fox_label_, fox_vendor_;
     uint32_t fox_ui_tick_{};
-    bool station_from_global_{};
+    bool station_global_action_{};
     bool station_inventory_entry_{};
-    std::vector<std::pair<size_t, size_t>> station_refs_;
+    std::vector<platform::wireless::StationRecord> stations_;
     size_t station_cursor_{};
     std::vector<platform::wireless::ProbeRequestRecord> probe_requests_;
     size_t probe_request_cursor_{};
