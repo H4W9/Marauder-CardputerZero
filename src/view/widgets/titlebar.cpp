@@ -191,6 +191,9 @@ void TitleBar::refresh_time() {
 void TitleBar::refresh_activity() {
     const auto count = view_model_.activity_count();
     set_visible(activity_label_, count != 0);
+    // The idle P hint gives way to the job badge; an active recording stays visible.
+    if (count && !view_model_.pcap_active()) set_visible(pcap_label_, false);
+    else if (!count && !view_model_.pcap_active()) set_visible(pcap_label_, true);
     if (!count) return;
     const char* label = count > 1 ? "2+" : view_model_.wardrive_uploading() ? "UP" :
                         view_model_.export_activity_running() ? "USB" : "MAP";

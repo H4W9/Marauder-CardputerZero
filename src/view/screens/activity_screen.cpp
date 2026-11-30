@@ -65,7 +65,8 @@ void ActivityScreen::render() {
     const std::array<bool, 3> active{upload, export_job, map};
     const std::array<std::string, 3> progress{
         upload ? std::to_string(vm.wardrive_upload_percent()) + "%" : "",
-        export_job ? std::to_string(vm.pcap_export_completed()) + "/" + std::to_string(vm.pcap_export_total()) : "",
+        export_job ? (vm.pcap_mounting() ? "Mounting" :
+                      std::to_string(vm.pcap_export_completed()) + "/" + std::to_string(vm.pcap_export_total())) : "",
         map ? (vm.map_progress_total() ? std::to_string(std::min<std::uint64_t>(100, vm.map_progress_done() * 100 / vm.map_progress_total())) + "%" : "Starting") : ""
     };
     const std::array<std::string, 3> results{
