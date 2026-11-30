@@ -116,6 +116,56 @@ const char* frame_kind_label(FrameKind kind) {
     return index < static_cast<unsigned>(FrameKind::Count) ? labels[index] : "Other";
 }
 uint32_t frame_kind_bit(FrameKind kind) { return 1u << static_cast<unsigned>(kind); }
+const char* station_evidence_label(StationEvidence evidence) {
+    switch (evidence) {
+        case StationEvidence::Downlink: return "Downlink";
+        case StationEvidence::Probe: return "Probe request";
+        case StationEvidence::Authentication: return "Authentication";
+        case StationEvidence::Association: return "Association request";
+        case StationEvidence::Data: return "Client data";
+    }
+    return "Observed";
+}
+bool merge_station(std::vector<StationRecord>& records, const StationObservation& observation,
+                   uint32_t now, std::size_t limit, std::size_t protected_index) {
+    if (observation.mac.empty()) return false;
+    auto found = std::find_if(records.begin(), records.end(), [&](const auto& item) {
+        return item.mac == observation.mac;
+    });
+    if (found == records.end()) {
+        if (!limit) return false;
+        if (records.size() < limit) {
+            records.emplace_back();
+            found = std::prev(records.end());
+        } else {
+            std::size_t oldest_index = records.size();
+            uint32_t oldest_age = 60000;
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                const auto age = now - records[i].last_seen;
+                if (i != protected_index && age > oldest_age) {
+                    oldest_age = age;
+                    oldest_index = i;
+                }
+            }
+            if (oldest_index == records.size()) return false;
+            records[oldest_index] = {};
+            found = records.begin() + static_cast<std::ptrdiff_t>(oldest_index);
+        }
+        found->mac = observation.mac;
+    }
+    if (found->frames != std::numeric_limits<uint32_t>::max()) ++found->frames;
+    found->last_seen = now;
+    if (!observation.bssid.empty()) found->bssid = observation.bssid;
+    if (observation.frequency_mhz && (observation.transmitted || !found->frequency_mhz))
+        found->frequency_mhz = observation.frequency_mhz;
+    if (observation.transmitted && observation.has_rssi) {
+        found->rssi = observation.rssi;
+        found->has_rssi = true;
+    }
+    if (static_cast<unsigned>(observation.evidence) > static_cast<unsigned>(found->evidence))
+        found->evidence = observation.evidence;
+    return true;
+}
 bool monitor_header(const uint8_t* bytes, std::size_t size, std::size_t& header,
                     int& frequency, int& rssi, bool& has_rssi) {
     return radiotap(bytes, size, header, frequency, rssi, has_rssi);
@@ -298,6 +348,15 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
         if (primary == 14) out.advertised_frequency_mhz = 2484;
         else if (primary >= 1 && primary <= 13) out.advertised_frequency_mhz = 2407 + 5 * primary;
         else if (primary >= 30 && primary <= 177) out.advertised_frequency_mhz = 5000 + 5 * primary;
+    } else if (type == 0 && (subtype == 0 || subtype == 2)) {
+        const auto fixed = subtype == 0 ? 4u : 10u;
+        if (length < 24 + fixed || (control & 0x0300) != 0 ||
+            !individual(frame + 4) || !individual(frame + 10) ||
+            !std::equal(frame + 4, frame + 10, frame + 16)) return false;
+        bssid = frame + 16;
+        client = frame + 10;
+        out.client_transmitted = true;
+        out.station_evidence = StationEvidence::Association;
     } else if (type == 0 && subtype == 11) {
         if (length < 30 || (control & 0x0300) != 0) return false;
         const unsigned algorithm = le16(frame + 24);
@@ -327,11 +386,13 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
             out.client_transmitted = true;
         } else return false;
         if (out.client_transmitted ? (sequence != 1 || status != 0) : sequence != 2) return false;
+        out.station_evidence = StationEvidence::Authentication;
     } else if (type == 2) {
         if (to_ds == from_ds) return false;
         bssid = to_ds ? frame + 4 : frame + 10;
         client = to_ds ? frame + 10 : frame + 4;
         out.client_transmitted = to_ds;
+        out.station_evidence = to_ds ? StationEvidence::Data : StationEvidence::Downlink;
         eapol_key(frame, length, control, out.eapol);
     } else return false;
     if (!bssid || !individual(bssid)) return false;

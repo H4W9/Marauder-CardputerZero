@@ -278,6 +278,40 @@ int main() {
     assert(!parse_probe_request(future_version_probe.data(), future_version_probe.size(), requested));
     assert(!parse_probe_request(beacon.data(), beacon.size(), requested));
 
+    using platform::wireless::StationEvidence;
+    using platform::wireless::StationObservation;
+    using platform::wireless::StationRecord;
+    std::vector<StationRecord> stations;
+    const StationObservation probe_station{"22:33:44:55:66:77", "", 2437, -72, true, true,
+                                            StationEvidence::Probe};
+    assert(platform::wireless::merge_station(stations, probe_station, 100, 2));
+    assert(stations.size() == 1 && stations[0].bssid.empty() && stations[0].has_rssi);
+    auto association = authentication(true);
+    association.resize(13 + 28);
+    association[13] = 0x00; // Association request from a client, before any data exchange.
+    assert(parse_monitor_frame(association.data(), association.size(), observed));
+    assert(observed.client == probe_station.mac && observed.station_evidence == StationEvidence::Association);
+    assert(platform::wireless::merge_station(stations,
+        {observed.client, observed.bssid, observed.frequency_mhz, observed.rssi,
+         observed.has_rssi, observed.client_transmitted, observed.station_evidence}, 200, 2));
+    assert(stations.size() == 1 && stations[0].bssid == observed.bssid &&
+           stations[0].evidence == StationEvidence::Association && stations[0].frames == 2);
+    auto malformed_association = association;
+    malformed_association[13 + 4] ^= 0x20;
+    assert(!parse_monitor_frame(malformed_association.data(), malformed_association.size(), observed));
+    auto reassociation = association;
+    reassociation.resize(13 + 34);
+    reassociation[13] = 0x20;
+    assert(parse_monitor_frame(reassociation.data(), reassociation.size(), observed));
+    stations[0].last_seen = 100;
+    const StationObservation other_station{"12:34:56:78:9A:BC", "", 2462, -60, true, true,
+                                           StationEvidence::Probe};
+    assert(platform::wireless::merge_station(stations, other_station, 200, 2));
+    const StationObservation new_station{"12:34:56:78:9A:BD", "", 2462, -55, true, true,
+                                         StationEvidence::Probe};
+    assert(platform::wireless::merge_station(stations, new_station, 70000, 2, 0));
+    assert(stations[0].mac == probe_station.mac && stations[1].mac == new_station.mac);
+
     assert(!parse_monitor_frame(beacon.data(), 7, observed));
     beacon[2] = 0xff;
     assert(!parse_monitor_frame(beacon.data(), beacon.size(), observed));
