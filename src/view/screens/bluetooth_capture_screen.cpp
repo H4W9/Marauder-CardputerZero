@@ -75,13 +75,21 @@ void BluetoothCaptureScreen::render() {
         devices ? "Bluetooth / devices" : actions ? "Device operations" :
         info ? "Device information" : "Fox hunt";
     lv_label_set_text(title_, title.c_str());
-    const std::string count = std::to_string(vm.bluetooth_total()) + " reports  " +
+    const std::string count = devices ? std::to_string(visible.size()) + "/" +
+        std::to_string(records.size()) + (vm.bluetooth_list_full() ? " FULL" : "") :
+        std::to_string(vm.bluetooth_total()) + " reports  " +
         std::to_string(visible.size()) + " devices";
     lv_label_set_text(counts_, count.c_str());
     lv_obj_set_style_text_color(counts_, colors.info, 0);
     const auto state = vm.bluetooth_running() ? "LIVE" : vm.bluetooth_starting() ? "STARTING" : "PAUSED";
     const auto filter = vm.bluetooth_filter() ? "FILTER" : "ALL";
-    const std::string status = std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter + "  " +
+    const std::string status = devices ? vm.bluetooth_search_editing() ?
+        "FIND> " + vm.screen_name(vm.bluetooth_search()) + "_  Enter Apply  Esc Cancel" :
+        std::string(state) + " " + vm.bluetooth_adapter_name() +
+        (vm.bluetooth_builder() ? " BUILD" : " B OFF") + "  SORT " +
+        model::recon_sort_label(vm.bluetooth_sort()) +
+        (vm.bluetooth_search().empty() ? "" : "  FIND " + vm.screen_name(vm.bluetooth_search())) :
+        std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter + "  " +
         (vm.bluetooth_builder() ? "BUILD ON" : "BUILD OFF") + "  " + vm.bluetooth_status();
     lv_label_set_text(status_, status.c_str());
     lv_obj_set_style_text_color(status_, vm.bluetooth_running() ? colors.success : colors.warning, 0);
@@ -108,7 +116,8 @@ void BluetoothCaptureScreen::render() {
         lv_label_set_text(detail_, detail.c_str());
         lv_obj_remove_flag(detail_, LV_OBJ_FLAG_HIDDEN);
     } else if (devices && visible.empty()) {
-        lv_label_set_text(detail_, vm.bluetooth_running() ? "Listening for nearby devices..." :
+        lv_label_set_text(detail_, !records.empty() ? "No matches. Press S to search again." :
+                          vm.bluetooth_running() ? "Listening for nearby devices..." :
                           vm.bluetooth_status().c_str());
         lv_obj_remove_flag(detail_, LV_OBJ_FLAG_HIDDEN);
     } else lv_obj_add_flag(detail_, LV_OBJ_FLAG_HIDDEN);
@@ -153,9 +162,11 @@ void BluetoothCaptureScreen::render() {
         lv_obj_set_style_text_color(row.meta, colors.text_disabled, 0);
         lv_obj_set_style_text_color(row.data, colors.text_disabled, 0);
     }
-    set_key_guide(feed ? "F/X Scroll  T Filter  B Build  L List  Enter Pause" :
+    set_key_guide(devices && vm.bluetooth_search_editing() ?
+        "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
+        feed ? "F/X Scroll  T Filter  B Build  L List  Enter Pause" :
         filters ? "F/X Choose  Enter Toggle  Esc Back" :
-        devices ? "F/X Scroll  Enter Actions  Esc Back" :
+        devices ? "F/X Browse  S Find  O Sort  Enter Actions  Esc Back" :
         actions ? "F/X Choose  Enter Open  Esc Back" : "Esc Back");
 }
 } // namespace screen

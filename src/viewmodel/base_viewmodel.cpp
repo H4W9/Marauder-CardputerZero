@@ -107,6 +107,13 @@ void merge_remote_record(RemoteIdRecord& target, const RemoteIdRecord& source) {
     }
     target.hasAuthentication |= source.hasAuthentication;
 }
+void edit_recon_query(std::string& query, uint32_t key) {
+    if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL) {
+        if (!query.empty()) query.pop_back();
+    } else if (key >= 32 && key <= 126 && query.size() < 24) {
+        query.push_back(static_cast<char>(key));
+    }
+}
 }
 
 BaseViewModel::BaseViewModel()
@@ -477,6 +484,40 @@ void BaseViewModel::show_raw_capture_page() {
     publish_navigation();
     if (!wifi_scan_running_) start_wifi_scan();
 }
+std::vector<std::size_t> BaseViewModel::wifi_visible_indices() const {
+    std::vector<model::ReconListEntry> entries;
+    entries.reserve(wifi_networks_.size());
+    for (const auto& ap : wifi_networks_)
+        entries.push_back({ap.ssid, ap.bssid, ap.vendor, ap.channel, ap.rssi,
+                           ap.has_rssi, ap.last_seen});
+    return model::recon_order(entries, wifi_search_, wifi_sort_, lv_tick_get());
+}
+std::size_t BaseViewModel::wifi_visible_cursor(const std::vector<std::size_t>& order) const {
+    const auto it = std::find(order.begin(), order.end(), wifi_scan_detail_index_);
+    return it == order.end() ? 0 : static_cast<std::size_t>(it - order.begin());
+}
+void BaseViewModel::wifi_begin_search() {
+    if (wifi_view_ != 0) return;
+    wifi_search_backup_ = wifi_search_;
+    wifi_search_.clear();
+    wifi_search_editing_ = true;
+    publish_wifi_scan();
+}
+void BaseViewModel::wifi_search_key(uint32_t key) {
+    if (!wifi_search_editing_) return;
+    if (key == LV_KEY_ESC) wifi_search_ = wifi_search_backup_;
+    else if (key != LV_KEY_ENTER) edit_recon_query(wifi_search_, key);
+    if (key == LV_KEY_ESC || key == LV_KEY_ENTER) wifi_search_editing_ = false;
+    const auto visible = wifi_visible_indices();
+    if (!visible.empty() && std::find(visible.begin(), visible.end(), wifi_scan_detail_index_) == visible.end())
+        wifi_scan_detail_index_ = visible.front();
+    publish_wifi_scan();
+}
+void BaseViewModel::wifi_cycle_sort() {
+    if (wifi_view_ != 0) return;
+    wifi_sort_ = static_cast<model::ReconSort>((static_cast<int>(wifi_sort_) + 1) % 5);
+    publish_wifi_scan();
+}
 void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     stop_wifi_capture();
     gps_log_.stop();
@@ -484,6 +525,8 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     bluetooth_feed_.clear();
+    bluetooth_search_.clear();
+    bluetooth_search_editing_ = false;
     const auto* radio = collection_bluetooth_radio();
     const std::string adapter_id = radio ? radio->id : "";
     bluetooth_adapter_name_ = radio ? radio->name : "No adapter";
@@ -499,6 +542,7 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     bluetooth_builder_ = filter != 0 || device_list;
     bluetooth_view_ = device_list ? 2 : 0;
     bluetooth_cursor_ = bluetooth_action_cursor_ = 0;
+    bluetooth_action_record_ = static_cast<std::size_t>(-1);
     bluetooth_filter_cursor_ = 0;
     bluetooth_status_ = "Starting";
     model_.set_current_page(model::AppPage::BluetoothCapture);
@@ -579,14 +623,58 @@ void BaseViewModel::bluetooth_show_devices() {
     bluetooth_cursor_ = 0;
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
+void BaseViewModel::bluetooth_begin_search() {
+    if (bluetooth_view_ != 2) return;
+    bluetooth_search_backup_ = bluetooth_search_;
+    bluetooth_search_.clear();
+    bluetooth_search_editing_ = true;
+    bluetooth_cursor_ = 0;
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+void BaseViewModel::bluetooth_search_key(uint32_t key) {
+    if (!bluetooth_search_editing_) return;
+    if (key == LV_KEY_ESC) bluetooth_search_ = bluetooth_search_backup_;
+    else if (key != LV_KEY_ENTER) edit_recon_query(bluetooth_search_, key);
+    if (key == LV_KEY_ESC || key == LV_KEY_ENTER) bluetooth_search_editing_ = false;
+    bluetooth_cursor_ = 0;
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+void BaseViewModel::bluetooth_cycle_sort() {
+    if (bluetooth_view_ != 2) return;
+    const auto selected = bluetooth_selected();
+    const auto selected_key = selected ? selected->observation.address_type + ":" +
+        selected->observation.address : std::string{};
+    bluetooth_sort_ = static_cast<model::ReconSort>((static_cast<int>(bluetooth_sort_) + 1) % 4);
+    const auto visible = bluetooth_visible_indices();
+    bluetooth_cursor_ = 0;
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        const auto& item = bluetooth_devices_[visible[i]];
+        if (item.observation.address_type + ":" + item.observation.address == selected_key) {
+            bluetooth_cursor_ = i; break;
+        }
+    }
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
 std::vector<std::size_t> BaseViewModel::bluetooth_visible_indices() const {
-    std::vector<std::size_t> visible;
-    for (std::size_t i = 0; i < bluetooth_devices_.size(); ++i)
-        if (!bluetooth_filter_ || (bluetooth_devices_[i].classification.matches & bluetooth_filter_))
-            visible.push_back(i);
+    std::vector<model::ReconListEntry> entries;
+    entries.reserve(bluetooth_devices_.size());
+    for (const auto& item : bluetooth_devices_) {
+        const bool allowed = !bluetooth_filter_ || (item.classification.matches & bluetooth_filter_);
+        entries.push_back({allowed ? std::string_view(item.observation.name.empty() ? item.classification.type : item.observation.name) :
+                           std::string_view{}, allowed ? std::string_view(item.observation.address) : std::string_view{},
+                           allowed ? std::string_view(item.classification.vendor) : std::string_view{},
+                           0, item.observation.rssi, item.observation.rssi >= -127 && item.observation.rssi <= 0,
+                           item.last_seen});
+    }
+    auto visible = model::recon_order(entries, bluetooth_search_, bluetooth_sort_, lv_tick_get());
+    visible.erase(std::remove_if(visible.begin(), visible.end(), [&](std::size_t index) {
+        return bluetooth_filter_ && !(bluetooth_devices_[index].classification.matches & bluetooth_filter_);
+    }), visible.end());
     return visible;
 }
 const BaseViewModel::BluetoothRecord* BaseViewModel::bluetooth_selected() const {
+    if (bluetooth_view_ >= 3 && bluetooth_action_record_ < bluetooth_devices_.size())
+        return &bluetooth_devices_[bluetooth_action_record_];
     const auto visible = bluetooth_visible_indices();
     return bluetooth_cursor_ < visible.size() ? &bluetooth_devices_[visible[bluetooth_cursor_]] : nullptr;
 }
@@ -614,6 +702,7 @@ void BaseViewModel::bluetooth_select() {
         bluetooth_feed_offset_ = 0;
         bluetooth_cursor_ = 0;
     } else if (bluetooth_view_ == 2 && bluetooth_selected()) {
+        bluetooth_action_record_ = bluetooth_visible_indices()[bluetooth_cursor_];
         bluetooth_action_cursor_ = 0;
         bluetooth_view_ = 3;
     } else if (bluetooth_view_ == 3 && bluetooth_selected()) {
@@ -631,6 +720,12 @@ void BaseViewModel::bluetooth_select() {
 }
 void BaseViewModel::bluetooth_back() {
     bluetooth_view_ = bluetooth_view_ >= 4 ? 3 : bluetooth_view_ == 3 ? 2 : 0;
+    if (bluetooth_view_ == 2 && bluetooth_action_record_ < bluetooth_devices_.size()) {
+        const auto visible = bluetooth_visible_indices();
+        const auto it = std::find(visible.begin(), visible.end(), bluetooth_action_record_);
+        bluetooth_cursor_ = it == visible.end() ? 0 : static_cast<std::size_t>(it - visible.begin());
+        bluetooth_action_record_ = static_cast<std::size_t>(-1);
+    }
     if (bluetooth_view_ != 5) bluetooth_fox_.reset();
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
@@ -647,6 +742,9 @@ void BaseViewModel::update_bluetooth_capture() {
     }
     std::string raw_state;
     bool changed = false;
+    const auto before = bluetooth_view_ == 2 ? bluetooth_visible_indices() : std::vector<std::size_t>{};
+    const auto focus = bluetooth_cursor_ < before.size() ? before[bluetooth_cursor_] :
+        static_cast<std::size_t>(-1);
     for (auto& sighting : bluetooth_hci_session_.poll(raw_state)) {
         ++bluetooth_total_;
         const auto classified = platform::ble::classify(sighting);
@@ -677,11 +775,30 @@ void BaseViewModel::update_bluetooth_capture() {
             } else if (bluetooth_devices_.size() < 512) {
                 bluetooth_index_[key] = bluetooth_devices_.size();
                 bluetooth_devices_.push_back({sighting, classified, 1, lv_tick_get()});
-            } else bluetooth_status_ = "Device list full (512)";
+            } else {
+                std::size_t stale = bluetooth_devices_.size();
+                std::uint32_t oldest = 60000;
+                for (std::size_t i = 0; i < bluetooth_devices_.size(); ++i) {
+                    if (i == focus || i == bluetooth_action_record_) continue;
+                    const auto age = lv_tick_elaps(bluetooth_devices_[i].last_seen);
+                    if (age > oldest) { oldest = age; stale = i; }
+                }
+                if (stale < bluetooth_devices_.size()) {
+                    const auto& old = bluetooth_devices_[stale].observation;
+                    bluetooth_index_.erase(old.address_type + ":" + old.address);
+                    bluetooth_devices_[stale] = {sighting, classified, 1, lv_tick_get()};
+                    bluetooth_index_[key] = stale;
+                } else bluetooth_status_ = "List full; recent devices kept";
+            }
             changed = true;
         }
         if (bluetooth_view_ == 5)
             bluetooth_fox_.observe(sighting.address, 0, sighting.rssi, true, lv_tick_get());
+    }
+    if (bluetooth_view_ == 2 && focus < bluetooth_devices_.size()) {
+        const auto visible = bluetooth_visible_indices();
+        const auto it = std::find(visible.begin(), visible.end(), focus);
+        bluetooth_cursor_ = it == visible.end() ? 0 : static_cast<std::size_t>(it - visible.begin());
     }
     if (raw_state == "Raw Bluetooth helper timed out" && bluetooth_hci_retries_ == 0) {
         const auto* radio = collection_bluetooth_radio();
@@ -2255,6 +2372,8 @@ void BaseViewModel::select_highlighted_adapter() {
     monitor_owner_ = active_monitor_ids_.count(adapter.stable_id) ? adapter.stable_id : "";
     if (changed) {
         wifi_networks_.clear();
+        wifi_search_.clear();
+        wifi_search_editing_ = false;
         station_refs_.clear();
         probe_requests_.clear();
         pineapple_items_.clear();
@@ -2671,6 +2790,14 @@ void BaseViewModel::advance_wifi_channel() {
 }
 
 void BaseViewModel::previous_wifi_scan_page() {
+    if (wifi_view_ == 0) {
+        const auto visible = wifi_visible_indices();
+        if (!visible.empty()) {
+            const auto cursor = wifi_visible_cursor(visible);
+            wifi_scan_detail_index_ = visible[(cursor + visible.size() - 1) % visible.size()];
+        }
+        publish_wifi_scan(); return;
+    }
     if (wifi_view_ == 21) { if (probe_request_cursor_) --probe_request_cursor_; publish_wifi_scan(); return; }
     if (wifi_view_ == 19) { if (csa_cursor_) --csa_cursor_; publish_wifi_scan(); return; }
     if (wifi_view_ == 20) { if (csa_cursor_) --csa_cursor_; publish_wifi_scan(); return; }
@@ -2692,6 +2819,14 @@ void BaseViewModel::previous_wifi_scan_page() {
 }
 
 void BaseViewModel::next_wifi_scan_page() {
+    if (wifi_view_ == 0) {
+        const auto visible = wifi_visible_indices();
+        if (!visible.empty()) {
+            const auto cursor = wifi_visible_cursor(visible);
+            wifi_scan_detail_index_ = visible[(cursor + 1) % visible.size()];
+        }
+        publish_wifi_scan(); return;
+    }
     if (wifi_view_ == 21) {
         if (probe_request_cursor_ + 1 < probe_requests_.size()) ++probe_request_cursor_;
         publish_wifi_scan(); return;
@@ -2835,7 +2970,7 @@ void BaseViewModel::toggle_wifi_scan_details() {
         wifi_view_ = 5; wifi_operation_index_ = 0;
         publish_wifi_scan(); return;
     }
-    if (wifi_networks_.empty()) return;
+    if (wifi_networks_.empty() || (wifi_view_ == 0 && wifi_visible_indices().empty())) return;
     if (wifi_view_ == 0) { wifi_view_ = 4; wifi_operation_index_ = 0; }
     else if (wifi_view_ == 4) {
         if ((wifi_operation_index_ == 2 || wifi_operation_index_ == 6) &&
@@ -3451,16 +3586,38 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
         }
         auto ap = std::find_if(wifi_networks_.begin(), wifi_networks_.end(), [&](const auto& item) { return item.bssid == frame.bssid; });
         if (ap == wifi_networks_.end()) {
-            if (wifi_networks_.size() >= 512) continue;
+            if (wifi_networks_.size() >= 512) {
+                if (wifi_view_ >= 16 && wifi_view_ <= 20) continue;
+                std::size_t stale = wifi_networks_.size();
+                std::uint32_t oldest = 60000;
+                for (std::size_t i = 0; i < wifi_networks_.size(); ++i) {
+                    if (i == wifi_scan_detail_index_ ||
+                        wifi_networks_[i].bssid == wifi_feed_target_ ||
+                        (pcap_capture_.active() &&
+                         wifi_networks_[i].bssid == pcap_capture_.filter().mac)) continue;
+                    const auto age = lv_tick_elaps(wifi_networks_[i].last_seen);
+                    if (age > oldest) { oldest = age; stale = i; }
+                }
+                if (stale == wifi_networks_.size()) continue;
+                station_refs_.erase(std::remove_if(station_refs_.begin(), station_refs_.end(),
+                    [stale](const auto& ref) { return ref.first == stale; }), station_refs_.end());
+                if (station_cursor_ >= station_refs_.size()) station_cursor_ = station_refs_.empty() ? 0 : station_refs_.size() - 1;
+                if (stale < csa_selected_.size()) csa_selected_[stale] = false;
+                wifi_networks_[stale] = {};
+                ap = wifi_networks_.begin() + static_cast<std::ptrdiff_t>(stale);
+            }
             platform::wireless::WifiNetwork item;
             item.bssid = frame.bssid;
             item.ssid = frame.ssid.empty() ? "[hidden/unknown]" : frame.ssid;
             item.raw_ssid = frame.raw_ssid;
             item.beacon_ssid_hidden = frame.beacon_frame && frame.hidden_ssid;
             item.vendor = platform::wireless::vendor_for_mac(frame.bssid);
-            wifi_networks_.push_back(std::move(item));
-            ap = std::prev(wifi_networks_.end());
+            if (ap == wifi_networks_.end()) {
+                wifi_networks_.push_back(std::move(item));
+                ap = std::prev(wifi_networks_.end());
+            } else *ap = std::move(item);
         }
+        ap->last_seen = now;
         ++ap->frames;
         if (frame.beacon) {
             if (!frame.ssid.empty()) {
@@ -3499,6 +3656,11 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
     }
     if (csa_entry_ && csa_selected_.size() < wifi_networks_.size())
         csa_selected_.resize(wifi_networks_.size(), false);
+    if (wifi_view_ == 0) {
+        const auto visible = wifi_visible_indices();
+        if (!visible.empty() && std::find(visible.begin(), visible.end(), wifi_scan_detail_index_) == visible.end())
+            wifi_scan_detail_index_ = visible.front();
+    }
     publish_wifi_scan();
     if (wardrive_feed_changed)
         gps_tool_generation_.set(gps_tool_generation_.value() + 1);

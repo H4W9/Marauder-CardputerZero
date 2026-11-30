@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <mutex>
 #include <future>
+#include "recon_list.h"
 #include <chrono>
 #include <thread>
 #include <unordered_set>
@@ -251,6 +252,13 @@ public:
     const std::string& bluetooth_status() const { return bluetooth_status_; }
     const std::deque<BluetoothRecord>& bluetooth_feed() const { return bluetooth_feed_; }
     const std::vector<BluetoothRecord>& bluetooth_devices() const { return bluetooth_devices_; }
+    const std::string& bluetooth_search() const { return bluetooth_search_; }
+    bool bluetooth_search_editing() const { return bluetooth_search_editing_; }
+    model::ReconSort bluetooth_sort() const { return bluetooth_sort_; }
+    bool bluetooth_list_full() const { return bluetooth_devices_.size() == 512; }
+    void bluetooth_begin_search();
+    void bluetooth_search_key(uint32_t key);
+    void bluetooth_cycle_sort();
     std::vector<std::size_t> bluetooth_visible_indices() const;
     const BluetoothRecord* bluetooth_selected() const;
     const model::FoxHunt& bluetooth_fox() const { return bluetooth_fox_; }
@@ -333,6 +341,15 @@ public:
     const std::string& fox_vendor() const { return fox_vendor_; }
     const auto& wifi_items() const { return wifi_networks_; }
     size_t wifi_cursor() const { return wifi_scan_detail_index_; }
+    std::vector<std::size_t> wifi_visible_indices() const;
+    std::size_t wifi_visible_cursor(const std::vector<std::size_t>& order) const;
+    const std::string& wifi_search() const { return wifi_search_; }
+    bool wifi_search_editing() const { return wifi_search_editing_; }
+    model::ReconSort wifi_sort() const { return wifi_sort_; }
+    bool wifi_list_full() const { return wifi_networks_.size() == 512; }
+    void wifi_begin_search();
+    void wifi_search_key(uint32_t key);
+    void wifi_cycle_sort();
     const auto& wifi_error() const { return wifi_scan_error_; }
     void step_traffic_channel(int direction) { traffic_step_ += direction; }
     model::RadioRequirement traffic_requirement() const {
@@ -531,6 +548,10 @@ private:
     uint64_t bluetooth_total_{};
     unsigned bluetooth_view_{}; // 0 feed, 1 filters, 2 devices, 3 actions, 4 information, 5 fox hunt
     std::size_t bluetooth_cursor_{}, bluetooth_filter_cursor_{}, bluetooth_action_cursor_{};
+    std::size_t bluetooth_action_record_{static_cast<std::size_t>(-1)};
+    model::ReconSort bluetooth_sort_{model::ReconSort::Seen};
+    std::string bluetooth_search_, bluetooth_search_backup_;
+    bool bluetooth_search_editing_{};
     std::size_t bluetooth_feed_offset_{};
     bool bluetooth_builder_{};
     std::string bluetooth_status_;
@@ -671,6 +692,9 @@ private:
     std::string wifi_scan_interface_;
     std::string wifi_scan_error_;
     std::size_t wifi_scan_detail_index_{0};
+    model::ReconSort wifi_sort_{model::ReconSort::Seen};
+    std::string wifi_search_, wifi_search_backup_;
+    bool wifi_search_editing_{};
     bool wifi_scan_details_expanded_{false};
     int wifi_view_{0};
     int wifi_info_tab_{0};

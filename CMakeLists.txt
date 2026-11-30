@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.77 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.78 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -624,6 +624,9 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(recon_list_test tests/recon_list_test.cpp)
+    target_include_directories(recon_list_test PRIVATE src/model)
+    add_test(NAME recon_list_test COMMAND recon_list_test)
     add_executable(deauth_attack_test tests/deauth_attack_test.cpp src/platform/deauth_attack.cpp)
     target_include_directories(deauth_attack_test PRIVATE src/platform)
     add_test(NAME deauth_attack_test COMMAND deauth_attack_test)
