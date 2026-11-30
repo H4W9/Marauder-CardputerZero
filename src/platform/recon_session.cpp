@@ -54,10 +54,23 @@ bool read32(std::istream& in, bool big, std::uint32_t& value) {
 }
 void collect(Session& result, const std::uint8_t* bytes, std::size_t size,
              std::unordered_map<std::string, std::size_t>& aps,
-             std::unordered_map<std::string, std::size_t>& stations, std::set<int>& channels) {
+             std::unordered_map<std::string, std::size_t>& stations,
+             std::unordered_map<std::string, std::size_t>& probes, std::set<int>& channels) {
     wireless::ProbeRequestObservation probe;
     if (wireless::parse_probe_request(bytes, size, probe)) {
-        wireless::merge_probe_request(result.probes, probe, max_probes);
+        const auto key = std::string(probe.wildcard ? "1" : "0") + probe.raw_ssid;
+        if (!probes.count(key) && result.probes.size() < max_probes) {
+            probes[key] = result.probes.size();
+            result.probes.push_back({probe.ssid, probe.raw_ssid, probe.station, 0,
+                                     probe.frequency_mhz, probe.rssi, probe.has_rssi, probe.wildcard});
+        }
+        if (probes.count(key)) {
+            auto& record = result.probes[probes[key]];
+            ++record.requests;
+            record.last_station = probe.station;
+            record.frequency_mhz = probe.frequency_mhz;
+            if (probe.has_rssi) { record.rssi = probe.rssi; record.has_rssi = true; }
+        }
         if (probe.frequency_mhz) channels.insert(wireless::channel_number(probe.frequency_mhz));
         if (!probe.station.empty() && !stations.count(probe.station) &&
             result.stations.size() < max_stations) {
@@ -161,6 +174,9 @@ bool save(const Session& session, std::string& name, std::string& error) {
     out.flush();
     if (!out.good()) { out.close(); fs::remove(temporary, ec); error = "Session write failed"; return false; }
     out.close();
+    if (fs::file_size(temporary, ec) > max_session_bytes || ec) {
+        fs::remove(temporary, ec); error = "Session inventory exceeds storage limit"; return false;
+    }
     fs::rename(temporary, target, ec);
     if (ec) { fs::remove(temporary, ec); error = "Cannot finish session save"; return false; }
     return true;
@@ -281,7 +297,7 @@ bool read_pcap(const fs::path& path, Session& session, std::string& error,
         error = "Unsupported PCAP header or link type"; return false;
     }
     Session imported;
-    std::unordered_map<std::string, std::size_t> aps, stations;
+    std::unordered_map<std::string, std::size_t> aps, stations, probes;
     std::set<int> channels;
     std::array<std::uint8_t, 65543> packet{};
     std::uint32_t seconds{}, fraction{}, included{}, original{};
@@ -290,7 +306,7 @@ bool read_pcap(const fs::path& path, Session& session, std::string& error,
         if (progress && progress->cancel) { error = "Import canceled"; return false; }
         if (!read32(in, big, seconds) || !read32(in, big, fraction) ||
             !read32(in, big, included) || !read32(in, big, original) ||
-            !included || included > snaplen || included > original || ++frames > 10000000) {
+            !included || included > snaplen || included > original) {
             error = "Damaged PCAP packet header"; return false;
         }
         const auto offset = linktype == 105 ? 8u : 0u;
@@ -301,8 +317,9 @@ bool read_pcap(const fs::path& path, Session& session, std::string& error,
             std::fill_n(packet.data(), 8, 0);
             packet[2] = 8;
         }
-        collect(imported, packet.data(), included + offset, aps, stations, channels);
+        collect(imported, packet.data(), included + offset, aps, stations, probes, channels);
         if (!imported.created) imported.created = seconds;
+        ++frames;
         if (progress && (frames & 63u) == 0) {
             const auto position = in.tellg();
             if (position >= 0) progress->done = static_cast<std::uint64_t>(position);
