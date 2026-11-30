@@ -226,6 +226,8 @@ void ReconSessionsScreen::render() {
     set_key_guide(vm.recon_busy() ? (phase ? "Esc Cancel import" : "Please wait") :
                   view == viewmodel::BaseViewModel::ReconView::Sessions ?
                   "F/X Sessions  Enter Open  I USB PCAP  R Refresh" :
+                  view == viewmodel::BaseViewModel::ReconView::Drives ?
+                  "F/X Drives  Enter Browse  R Refresh  Esc Back" :
                   info ? "Esc List  Offline evidence" :
                   "F/X Browse  Enter Open  Esc Back");
 }

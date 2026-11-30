@@ -398,6 +398,10 @@ private:
                 view_model_.recon_view() == viewmodel::BaseViewModel::ReconView::Sessions) {
                 view_model_.show_recon_sessions_page(); return true;
             }
+            if ((key == 'r' || key == 'R') &&
+                view_model_.recon_view() == viewmodel::BaseViewModel::ReconView::Drives) {
+                view_model_.recon_import_from_usb(); return true;
+            }
             if (action == NavigationAction::Back) { view_model_.recon_back(); return true; }
             return true;
         }
