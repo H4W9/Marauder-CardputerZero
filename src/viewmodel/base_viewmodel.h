@@ -30,6 +30,7 @@
 #include "gps_log.h"
 #include "wardrive_files.h"
 #include "map_packs.h"
+#include "portal_storage.h"
 
 #include <algorithm>
 #include <atomic>
@@ -124,6 +125,53 @@ public:
     bool wardrive_details() const { return wardrive_details_; }
     const auto& wardrive_message() const { return wardrive_message_; }
     lv_subject_t* wardrive_files_subject() { return wardrive_files_generation_.native(); }
+
+    enum class PortalView { Local, Devices, External };
+    void show_portal_files_page();
+    void refresh_portal_storage();
+    void portal_move(int direction);
+    void portal_activate();
+    void portal_back();
+    void portal_show_external();
+    void portal_import(bool all);
+    void portal_cancel_import();
+    std::string selected_portal_name() const;
+    std::string delete_portal(const std::string& name);
+    PortalView portal_view() const { return portal_view_; }
+    bool portal_details() const { return portal_details_; }
+    bool portal_can_back() const { return portal_details_ || portal_view_ != PortalView::Local; }
+    const auto& portal_local_files() const { return portal_local_files_; }
+    const auto& portal_mounts() const { return portal_mounts_; }
+    const auto& portal_external_files() const { return portal_external_files_; }
+    const auto& portal_selected() const { return portal_selected_; }
+    std::size_t portal_cursor() const { return portal_cursor_; }
+    const std::string& portal_message() const { return portal_message_; }
+    bool portal_summary() const { return portal_summary_; }
+    bool portal_importing() const { return portal_import_job_.valid(); }
+    bool portal_mounting() const { return portal_mount_job_.valid(); }
+    bool portal_listing() const { return portal_list_job_.valid(); }
+    std::size_t portal_import_done() const { return portal_import_done_.load(); }
+    std::size_t portal_import_total() const { return portal_import_total_; }
+    lv_subject_t* portal_files_subject() { return portal_files_generation_.native(); }
+
+    enum class CredentialImportView { Instructions, Devices, Fields };
+    void show_credential_import_page();
+    void refresh_credential_devices();
+    void credential_import_move(int direction);
+    void credential_import_activate();
+    void credential_import_back();
+    void credential_import_selected(bool all);
+    CredentialImportView credential_import_view() const { return credential_import_view_; }
+    const auto& credential_import_devices() const { return credential_import_devices_; }
+    const auto& credential_import_fields() const { return credential_import_fields_; }
+    const auto& credential_import_marked() const { return credential_import_marked_; }
+    std::size_t credential_import_cursor() const { return credential_import_cursor_; }
+    const std::string& credential_import_message() const { return credential_import_message_; }
+    bool credential_import_busy() const {
+        return credential_devices_job_.valid() || credential_mount_job_.valid() ||
+               credential_inspect_job_.valid() || credential_import_job_.valid();
+    }
+    lv_subject_t* credential_import_subject() { return credential_import_generation_.native(); }
 
     bool is_dark_mode() const;
     bool censor_enabled() const { return model_.censor_enabled(); }
@@ -551,6 +599,40 @@ private:
     std::string credential_check_service_;
     std::string wigle_check_{"Not checked"}, wdg_check_{"Not checked"};
     uint32_t wardrive_progress_tick_{};
+    reactive::IntSubject portal_files_generation_{0};
+    std::vector<platform::portal::HtmlFile> portal_local_files_;
+    std::vector<platform::portal::UsbMount> portal_mounts_;
+    std::vector<platform::portal::HtmlFile> portal_external_files_;
+    std::vector<bool> portal_selected_;
+    PortalView portal_view_{PortalView::Local};
+    std::size_t portal_cursor_{};
+    std::size_t portal_mount_cursor_{};
+    bool portal_details_{};
+    bool portal_summary_{};
+    std::string portal_message_;
+    std::future<std::string> portal_import_job_;
+    std::future<std::pair<platform::portal::Result, platform::portal::UsbMount>> portal_mount_job_;
+    std::future<platform::portal::HtmlListResult> portal_list_job_;
+    std::atomic<bool> portal_import_cancel_{false};
+    std::atomic<std::size_t> portal_import_done_{0};
+    std::size_t portal_import_total_{};
+    uint32_t portal_refresh_tick_{};
+    void start_portal_listing();
+    reactive::IntSubject credential_import_generation_{0};
+    CredentialImportView credential_import_view_{CredentialImportView::Devices};
+    std::vector<platform::portal::UsbMount> credential_import_devices_;
+    std::array<platform::portal::CredentialFieldStatus, 3> credential_import_fields_{};
+    std::array<bool, 3> credential_import_marked_{};
+    std::size_t credential_import_cursor_{};
+    std::size_t credential_import_device_cursor_{};
+    std::uint32_t credential_import_found_mask_{};
+    std::uint32_t credential_import_pending_mask_{};
+    std::string credential_import_message_;
+    std::future<std::vector<platform::portal::UsbMount>> credential_devices_job_;
+    std::future<std::pair<platform::portal::Result, platform::portal::UsbMount>> credential_mount_job_;
+    std::future<platform::portal::CredentialInspectResult> credential_inspect_job_;
+    std::future<platform::portal::CredentialImportResult> credential_import_job_;
+    void start_credential_inspection();
     model::SystemInfoModel system_info_;
     platform::diagnostics::Snapshot diagnostics_snapshot_;
     std::vector<platform::wireless::AdapterInfo> adapters_;

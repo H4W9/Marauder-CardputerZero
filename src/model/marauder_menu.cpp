@@ -106,6 +106,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"WiGLE API name", Color::Cyan, Action::WigleName, Id::Main, false, true},
         {"WiGLE API token", Color::Cyan, Action::WigleToken, Id::Main, false, true},
         {"WDGWars API key", Color::Magenta, Action::WdgKey, Id::Main, false, true},
+        {"Import credentials", Color::Green, Action::ImportCredentials, Id::Main, false, true},
         {"Check WiGLE login", Color::Cyan, Action::CheckWigle, Id::Main, false, true},
         {"Check WDGWars key", Color::Magenta, Action::CheckWdg, Id::Main, false, true},
     };
@@ -114,6 +115,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Screenshots", Color::Blue, Action::CycleStorage, Id::Main, false, true},
         {"Saved captures", Color::Red, Action::OpenPcapFiles, Id::Main, false, true},
         {"Wardrive logs", Color::Green, Action::OpenWardriveFiles, Id::Main, false, true},
+        {"Portal HTML", Color::Magenta, Action::OpenPortalFiles, Id::Main, false, true},
         {"Keep free", Color::Blue, Action::Reserve, Id::Main, false, true},
         {"Image cache", Color::Purple, Action::CycleCache, Id::Main, false, true},
     };

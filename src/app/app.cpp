@@ -75,9 +75,10 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, DeleteMap, DeletePcap,
+    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
+    std::string pending_portal_name_;
     void show_confirmation(const std::string& message, const char* accept, DialogAction action) {
         dialog_action_ = action;
         const auto colors = view::palette(view_model_.is_dark_mode());
@@ -134,15 +135,17 @@ private:
                     if (dialog_action_ == DialogAction::Exit) view_model_.request_quit();
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
-                    else if (dialog_action_ == DialogAction::DeletePcap || dialog_action_ == DialogAction::DeleteWardrive ||
-                             dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
+                    else if (dialog_action_ == DialogAction::DeletePcap || dialog_action_ == DialogAction::DeletePortal ||
+                             dialog_action_ == DialogAction::DeleteWardrive || dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
                              dialog_action_ == DialogAction::UploadBoth || dialog_action_ == DialogAction::UploadAll) {
                         const auto result = dialog_action_ == DialogAction::DeletePcap ? view_model_.delete_selected_pcap() :
+                            dialog_action_ == DialogAction::DeletePortal ? view_model_.delete_portal(pending_portal_name_) :
                             dialog_action_ == DialogAction::DeleteWardrive ? view_model_.delete_selected_wardrive() :
                             dialog_action_ == DialogAction::UploadAll ? view_model_.upload_pending_wardrive() :
                             view_model_.upload_selected_wardrive(dialog_action_ == DialogAction::UploadWigle ? "wigle" :
                                                                  dialog_action_ == DialogAction::UploadWdg ? "wdg" : "both");
-                        const bool okay = result == "Capture deleted" || result == "Wardrive log deleted" ||
+                        const bool okay = result == "Capture deleted" || result == "Portal deleted" ||
+                            result == "Wardrive log deleted" ||
                             result.rfind("Uploading ", 0) == 0;
                         toast_->show(result, okay ? view::widgets::ToastTone::Success : view::widgets::ToastTone::Error, 3200);
                     }
@@ -156,6 +159,7 @@ private:
                 lv_obj_delete(confirmation_);
                 confirmation_ = nullptr;
                 pending_adapter_.clear();
+                pending_portal_name_.clear();
             }
             return true;
         }
@@ -245,6 +249,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::CredentialImport) {
+                if (!view_model_.credential_import_busy()) view_model_.credential_import_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::BluetoothCapture &&
                 view_model_.bluetooth_view() != 0) {
                 view_model_.bluetooth_back();
@@ -264,6 +272,16 @@ private:
             }
             if (view_model_.current_page() == model::AppPage::WardriveFiles && view_model_.wardrive_details()) {
                 view_model_.toggle_wardrive_details();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::PortalFiles && view_model_.portal_importing()) {
+                view_model_.portal_cancel_import();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::PortalFiles &&
+                (view_model_.portal_mounting() || view_model_.portal_listing())) return true;
+            if (view_model_.current_page() == model::AppPage::PortalFiles && view_model_.portal_can_back()) {
+                view_model_.portal_back();
                 return true;
             }
             if (view_model_.current_page() == model::AppPage::WifiScan &&
@@ -359,6 +377,51 @@ private:
                 show_confirmation("Upload this log to both?", "Enter  Upload", DialogAction::UploadBoth);
                 return true;
             }
+        }
+
+        if (view_model_.current_page() == model::AppPage::PortalFiles) {
+            if (view_model_.portal_mounting() || view_model_.portal_listing() || view_model_.portal_importing()) return true;
+            if (action == NavigationAction::Previous) { view_model_.portal_move(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.portal_move(1); return true; }
+            if (key == LV_KEY_ENTER || (action == NavigationAction::Primary && key != LV_KEY_ENTER)) {
+                view_model_.portal_activate(); return true;
+            }
+            if (action == NavigationAction::Back) {
+                if (view_model_.portal_can_back()) view_model_.portal_back();
+                else view_model_.show_dashboard_page();
+                return true;
+            }
+            if (key == 'r' || key == 'R') { view_model_.refresh_portal_storage(); return true; }
+            if (key == 'i' || key == 'I') {
+                if (view_model_.portal_view() == viewmodel::BaseViewModel::PortalView::External)
+                    view_model_.portal_import(false);
+                else view_model_.portal_show_external();
+                return true;
+            }
+            if ((key == 'a' || key == 'A') &&
+                view_model_.portal_view() == viewmodel::BaseViewModel::PortalView::External) {
+                view_model_.portal_import(true); return true;
+            }
+            if (key == LV_KEY_DEL && view_model_.portal_view() == viewmodel::BaseViewModel::PortalView::Local &&
+                view_model_.portal_details()) {
+                pending_portal_name_ = view_model_.selected_portal_name();
+                if (!pending_portal_name_.empty())
+                    show_confirmation("Delete selected portal HTML?", "Enter  Delete", DialogAction::DeletePortal);
+                return true;
+            }
+            return true;
+        }
+
+        if (view_model_.current_page() == model::AppPage::CredentialImport) {
+            if (view_model_.credential_import_busy()) return true;
+            if (action == NavigationAction::Previous) { view_model_.credential_import_move(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.credential_import_move(1); return true; }
+            if (key == LV_KEY_ENTER) { view_model_.credential_import_activate(); return true; }
+            if (action == NavigationAction::Back) { view_model_.credential_import_back(); return true; }
+            if (key == 'r' || key == 'R') { view_model_.refresh_credential_devices(); return true; }
+            if (key == 'i' || key == 'I') { view_model_.credential_import_selected(false); return true; }
+            if (key == 'a' || key == 'A') { view_model_.credential_import_selected(true); return true; }
+            return true;
         }
 
         if (view_model_.current_page() == model::AppPage::MapPacks) {

@@ -164,6 +164,14 @@ BaseViewModel::BaseViewModel()
 BaseViewModel::~BaseViewModel() {
     if (map_job_.valid()) { map_progress_.cancel = true; map_job_.wait(); }
     if (wardrive_upload_job_.valid()) wardrive_upload_job_.wait();
+    portal_import_cancel_ = true;
+    if (portal_import_job_.valid()) portal_import_job_.wait();
+    if (portal_mount_job_.valid()) portal_mount_job_.wait();
+    if (portal_list_job_.valid()) portal_list_job_.wait();
+    if (credential_devices_job_.valid()) credential_devices_job_.wait();
+    if (credential_mount_job_.valid()) credential_mount_job_.wait();
+    if (credential_inspect_job_.valid()) credential_inspect_job_.wait();
+    if (credential_import_job_.valid()) credential_import_job_.wait();
     if (credential_check_job_.valid()) credential_check_job_.wait();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
@@ -1134,6 +1142,323 @@ std::string BaseViewModel::delete_selected_pcap() {
     return pcap_message_;
 }
 
+void BaseViewModel::show_portal_files_page() {
+    stop_wifi_capture();
+    portal_view_ = PortalView::Local;
+    portal_cursor_ = 0;
+    portal_details_ = false;
+    portal_summary_ = false;
+    portal_message_.clear();
+    refresh_portal_storage();
+    model_.set_current_page(model::AppPage::PortalFiles);
+    publish_navigation();
+}
+
+void BaseViewModel::refresh_portal_storage() {
+    portal_local_files_ = platform::portal::list_local_html();
+    std::string selected_device, selected_device_id, selected_disk_sequence, selected_mount_id;
+    if (!portal_mounts_.empty() && portal_cursor_ < portal_mounts_.size() &&
+        portal_view_ == PortalView::Devices)
+        selected_device = portal_mounts_[portal_cursor_].interface;
+    if (portal_view_ == PortalView::External && portal_mount_cursor_ < portal_mounts_.size()) {
+        selected_device = portal_mounts_[portal_mount_cursor_].interface;
+        selected_device_id = portal_mounts_[portal_mount_cursor_].device_id;
+        selected_disk_sequence = portal_mounts_[portal_mount_cursor_].disk_sequence;
+        selected_mount_id = portal_mounts_[portal_mount_cursor_].mount_id;
+    }
+    const auto mounts = platform::portal::usb_devices();
+    portal_mounts_ = mounts;
+    if (portal_view_ == PortalView::Devices) {
+        const auto found = std::find_if(portal_mounts_.begin(), portal_mounts_.end(), [&](const auto& item) {
+            return item.interface == selected_device;
+        });
+        portal_cursor_ = found == portal_mounts_.end() ?
+            std::min(portal_cursor_, portal_mounts_.empty() ? std::size_t{0} : portal_mounts_.size() - 1) :
+            static_cast<std::size_t>(std::distance(portal_mounts_.begin(), found));
+        if (portal_mounts_.empty()) portal_message_ = "Insert a mounted USB thumb drive";
+        else if (portal_message_ == "Insert a mounted USB thumb drive" || portal_message_ == "USB drive removed")
+            portal_message_ = "Select an external storage device";
+    } else if (portal_view_ == PortalView::External) {
+        const auto found = std::find_if(portal_mounts_.begin(), portal_mounts_.end(), [&](const auto& item) {
+            return item.interface == selected_device && item.device_id == selected_device_id &&
+                   item.disk_sequence == selected_disk_sequence && item.mount_id == selected_mount_id;
+        });
+        if (found == portal_mounts_.end() || found->mount_path.empty()) {
+            portal_view_ = PortalView::Devices;
+            portal_cursor_ = 0;
+            portal_mount_cursor_ = 0;
+            portal_external_files_.clear();
+            portal_selected_.clear();
+            portal_message_ = "USB drive removed";
+        } else {
+            portal_mount_cursor_ = static_cast<std::size_t>(std::distance(portal_mounts_.begin(), found));
+        }
+    } else {
+        portal_cursor_ = std::min(portal_cursor_, portal_local_files_.empty() ? std::size_t{0} : portal_local_files_.size() - 1);
+    }
+    portal_refresh_tick_ = lv_tick_get();
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_move(int direction) {
+    if (portal_import_job_.valid() || portal_mount_job_.valid() || portal_list_job_.valid() || portal_details_) return;
+    portal_summary_ = false;
+    const std::size_t count = portal_view_ == PortalView::Local ? portal_local_files_.size() :
+        portal_view_ == PortalView::Devices ? portal_mounts_.size() : portal_external_files_.size();
+    if (direction < 0 && portal_cursor_) --portal_cursor_;
+    if (direction > 0 && portal_cursor_ + 1 < count) ++portal_cursor_;
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::start_portal_listing() {
+    if (portal_list_job_.valid() || portal_mount_cursor_ >= portal_mounts_.size()) return;
+    const auto mount = portal_mounts_[portal_mount_cursor_];
+    portal_message_ = "Reading USB root";
+    try {
+        portal_list_job_ = std::async(std::launch::async, [mount] {
+            return platform::portal::list_mount_html_isolated(mount);
+        });
+    } catch (const std::system_error&) { portal_message_ = "Listing worker unavailable"; portal_summary_ = true; }
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_activate() {
+    if (portal_import_job_.valid() || portal_mount_job_.valid() || portal_list_job_.valid()) return;
+    portal_summary_ = false;
+    if (portal_view_ == PortalView::Local) {
+        if (!portal_local_files_.empty() && portal_cursor_ < portal_local_files_.size()) portal_details_ = true;
+    } else if (portal_view_ == PortalView::Devices) {
+        if (portal_cursor_ < portal_mounts_.size()) {
+            portal_mount_cursor_ = portal_cursor_;
+            if (portal_mounts_[portal_mount_cursor_].mount_path.empty()) {
+                auto device = portal_mounts_[portal_mount_cursor_];
+                portal_message_ = "Mounting USB storage";
+                try {
+                    portal_mount_job_ = std::async(std::launch::async, [device = std::move(device)]() mutable {
+                        const auto result = platform::portal::mount_usb(device);
+                        return std::make_pair(result, std::move(device));
+                    });
+                } catch (const std::system_error&) { portal_message_ = "Mount worker unavailable"; portal_summary_ = true; }
+                portal_files_generation_.set(portal_files_generation_.value() + 1);
+                return;
+            }
+            portal_view_ = PortalView::External;
+            portal_cursor_ = 0;
+            start_portal_listing();
+        }
+    } else if (portal_cursor_ < portal_selected_.size()) {
+        portal_selected_[portal_cursor_] = !portal_selected_[portal_cursor_];
+        const auto marked = static_cast<std::size_t>(std::count(portal_selected_.begin(), portal_selected_.end(), true));
+        portal_message_ = std::to_string(marked) + " marked";
+    }
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_back() {
+    if (portal_mount_job_.valid() || portal_list_job_.valid()) return;
+    portal_summary_ = false;
+    if (portal_details_) portal_details_ = false;
+    else if (portal_view_ == PortalView::External) { portal_view_ = PortalView::Devices; portal_cursor_ = portal_mount_cursor_; }
+    else if (portal_view_ == PortalView::Devices) { portal_view_ = PortalView::Local; portal_cursor_ = 0; }
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_show_external() {
+    if (portal_import_job_.valid() || portal_mount_job_.valid() || portal_list_job_.valid()) return;
+    portal_summary_ = false;
+    portal_details_ = false;
+    portal_view_ = PortalView::Devices;
+    portal_cursor_ = 0;
+    portal_message_.clear();
+    refresh_portal_storage();
+}
+
+void BaseViewModel::portal_import(bool all) {
+    if (portal_import_job_.valid() || portal_list_job_.valid() || portal_view_ != PortalView::External ||
+        portal_mount_cursor_ >= portal_mounts_.size()) return;
+    std::vector<std::string> names;
+    for (std::size_t i = 0; i < portal_external_files_.size(); ++i)
+        if (all || (i < portal_selected_.size() && portal_selected_[i])) names.push_back(portal_external_files_[i].name);
+    if (names.empty()) {
+        portal_message_ = "Mark files with Enter or press A for all";
+        portal_summary_ = true;
+        portal_files_generation_.set(portal_files_generation_.value() + 1);
+        return;
+    }
+    const auto mount = portal_mounts_[portal_mount_cursor_];
+    const auto reserve = static_cast<std::uint64_t>(model_.reserve_mib()) * 1024ULL * 1024ULL;
+    portal_import_cancel_ = false;
+    portal_summary_ = false;
+    portal_import_done_ = 0;
+    portal_import_total_ = names.size();
+    portal_message_ = "Importing portal HTML";
+    try {
+        portal_import_job_ = std::async(std::launch::async, [this, mount, names = std::move(names), reserve] {
+            std::size_t imported = 0, failed = 0;
+            std::string error;
+            bool cancelled = false;
+            for (const auto& name : names) {
+                if (portal_import_cancel_.load()) { cancelled = true; break; }
+                const auto result = platform::portal::import_html_isolated(mount, name, reserve,
+                                                                           &portal_import_cancel_);
+                if (!result.ok && result.message == "Import cancelled") { cancelled = true; break; }
+                if (result.ok) ++imported;
+                else { ++failed; error = result.message; }
+                portal_import_done_.fetch_add(1);
+            }
+            if (cancelled) return std::to_string(imported) + " imported; cancelled";
+            if (!failed) return std::to_string(imported) + (imported == 1 ? " portal imported" : " portals imported");
+            return std::to_string(imported) + " imported, " + std::to_string(failed) + " failed" +
+                   (error.empty() ? "" : ": " + error);
+        });
+    } catch (const std::system_error&) {
+        portal_import_total_ = 0;
+        portal_message_ = "Import worker unavailable";
+    }
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_cancel_import() {
+    if (!portal_import_job_.valid()) return;
+    portal_import_cancel_ = true;
+    portal_message_ = "Cancelling import";
+    portal_files_generation_.set(portal_files_generation_.value() + 1);
+}
+
+std::string BaseViewModel::selected_portal_name() const {
+    return portal_view_ == PortalView::Local && portal_cursor_ < portal_local_files_.size() ?
+        portal_local_files_[portal_cursor_].name : std::string{};
+}
+
+std::string BaseViewModel::delete_portal(const std::string& name) {
+    if (portal_import_job_.valid() || name.empty()) return "No portal selected";
+    const auto result = platform::portal::delete_local_html(name);
+    portal_message_ = result.message;
+    portal_details_ = false;
+    refresh_portal_storage();
+    return portal_message_;
+}
+
+void BaseViewModel::show_credential_import_page() {
+    stop_wifi_capture();
+    credential_import_view_ = CredentialImportView::Instructions;
+    credential_import_cursor_ = 0;
+    credential_import_device_cursor_ = 0;
+    credential_import_found_mask_ = 0;
+    credential_import_pending_mask_ = 0;
+    credential_import_marked_.fill(false);
+    credential_import_message_ = "Put one value in each USB root file:";
+    model_.set_current_page(model::AppPage::CredentialImport);
+    publish_navigation();
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
+}
+
+void BaseViewModel::refresh_credential_devices() {
+    if (credential_import_busy()) return;
+    credential_import_view_ = CredentialImportView::Devices;
+    credential_import_cursor_ = 0;
+    credential_import_message_ = "Finding USB storage...";
+    try {
+        credential_devices_job_ = std::async(std::launch::async, [] {
+            return platform::portal::usb_devices();
+        });
+    } catch (const std::system_error&) { credential_import_message_ = "USB discovery worker unavailable"; }
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
+}
+
+void BaseViewModel::credential_import_move(int direction) {
+    if (credential_import_busy()) return;
+    const auto count = credential_import_view_ == CredentialImportView::Instructions ? 0U :
+        credential_import_view_ == CredentialImportView::Devices ?
+        credential_import_devices_.size() : credential_import_fields_.size();
+    if (direction < 0 && credential_import_cursor_) --credential_import_cursor_;
+    if (direction > 0 && credential_import_cursor_ + 1 < count) ++credential_import_cursor_;
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
+}
+
+void BaseViewModel::start_credential_inspection() {
+    if (credential_import_device_cursor_ >= credential_import_devices_.size()) return;
+    const auto mount = credential_import_devices_[credential_import_device_cursor_];
+    credential_import_message_ = "Checking credential filenames...";
+    try {
+        credential_inspect_job_ = std::async(std::launch::async, [mount] {
+            return platform::portal::inspect_credentials_isolated(mount);
+        });
+    } catch (const std::system_error&) { credential_import_message_ = "Inspection worker unavailable"; }
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
+}
+
+void BaseViewModel::credential_import_activate() {
+    if (credential_import_busy()) return;
+    if (credential_import_view_ == CredentialImportView::Instructions) {
+        refresh_credential_devices();
+        return;
+    }
+    if (credential_import_view_ == CredentialImportView::Devices) {
+        if (credential_import_cursor_ >= credential_import_devices_.size()) return;
+        credential_import_device_cursor_ = credential_import_cursor_;
+        auto device = credential_import_devices_[credential_import_device_cursor_];
+        if (device.mount_path.empty()) {
+            credential_import_message_ = "Mounting USB storage...";
+            try {
+                credential_mount_job_ = std::async(std::launch::async, [device = std::move(device)]() mutable {
+                    const auto result = platform::portal::mount_usb(device);
+                    return std::make_pair(result, std::move(device));
+                });
+            } catch (const std::system_error&) { credential_import_message_ = "Mount worker unavailable"; }
+            credential_import_generation_.set(credential_import_generation_.value() + 1);
+        } else start_credential_inspection();
+        return;
+    }
+    if (credential_import_cursor_ < credential_import_marked_.size() &&
+        credential_import_fields_[credential_import_cursor_].found) {
+        credential_import_marked_[credential_import_cursor_] =
+            !credential_import_marked_[credential_import_cursor_];
+        credential_import_message_ = "Enter marks; I imports marked";
+        credential_import_generation_.set(credential_import_generation_.value() + 1);
+    }
+}
+
+void BaseViewModel::credential_import_back() {
+    if (credential_import_busy()) return;
+    if (credential_import_view_ == CredentialImportView::Fields) {
+        credential_import_view_ = CredentialImportView::Devices;
+        credential_import_cursor_ = credential_import_device_cursor_;
+        credential_import_message_ = "Select USB storage";
+        credential_import_generation_.set(credential_import_generation_.value() + 1);
+    } else if (credential_import_view_ == CredentialImportView::Devices) {
+        credential_import_view_ = CredentialImportView::Instructions;
+        credential_import_cursor_ = 0;
+        credential_import_message_ = "Put one value in each USB root file:";
+        credential_import_generation_.set(credential_import_generation_.value() + 1);
+    } else show_dashboard_page();
+}
+
+void BaseViewModel::credential_import_selected(bool all) {
+    if (credential_import_busy() || credential_import_view_ != CredentialImportView::Fields ||
+        credential_import_device_cursor_ >= credential_import_devices_.size()) return;
+    constexpr std::uint32_t masks[] = {platform::portal::kCredentialWigleApiName,
+                                       platform::portal::kCredentialWigleTokenKey,
+                                       platform::portal::kCredentialWdgWarsApiKey};
+    std::uint32_t selected{};
+    for (std::size_t i = 0; i < credential_import_marked_.size(); ++i)
+        if (credential_import_fields_[i].found && (all || credential_import_marked_[i])) selected |= masks[i];
+    if (!selected) {
+        credential_import_message_ = "Mark found credentials or press A";
+        credential_import_generation_.set(credential_import_generation_.value() + 1);
+        return;
+    }
+    credential_import_pending_mask_ = selected;
+    const auto mount = credential_import_devices_[credential_import_device_cursor_];
+    credential_import_message_ = "Importing selected credentials...";
+    try {
+        credential_import_job_ = std::async(std::launch::async, [mount, selected] {
+            return platform::portal::import_credentials_isolated(mount, {}, selected);
+        });
+    } catch (const std::system_error&) { credential_import_message_ = "Import worker unavailable"; }
+    credential_import_generation_.set(credential_import_generation_.value() + 1);
+}
+
 void BaseViewModel::show_wardrive_files_page() {
     stop_wifi_capture();
     refresh_wardrive_files();
@@ -1552,6 +1877,12 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case Action::OpenWardriveFiles:
             show_wardrive_files_page();
+            break;
+        case Action::OpenPortalFiles:
+            show_portal_files_page();
+            break;
+        case Action::ImportCredentials:
+            show_credential_import_page();
             break;
         case Action::OpenMapPacks:
             show_map_packs_page();
@@ -2701,6 +3032,104 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                    lv_tick_elaps(self->wardrive_progress_tick_) >= 250) {
             self->wardrive_progress_tick_ = lv_tick_get();
             self->wardrive_files_generation_.set(self->wardrive_files_generation_.value() + 1);
+        }
+        if (self->portal_mount_job_.valid() &&
+            self->portal_mount_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto mounted = self->portal_mount_job_.get();
+            self->portal_message_ = mounted.first.message;
+            if (!mounted.first.ok) self->portal_summary_ = true;
+            const auto device = std::find_if(self->portal_mounts_.begin(), self->portal_mounts_.end(), [&](const auto& item) {
+                return item.interface == mounted.second.interface && item.device_id == mounted.second.device_id &&
+                       item.disk_sequence == mounted.second.disk_sequence;
+            });
+            if (mounted.first.ok && device != self->portal_mounts_.end()) {
+                self->portal_mount_cursor_ = static_cast<std::size_t>(std::distance(self->portal_mounts_.begin(), device));
+                self->portal_mounts_[self->portal_mount_cursor_] = std::move(mounted.second);
+                self->portal_view_ = PortalView::External;
+                self->portal_cursor_ = 0;
+                self->start_portal_listing();
+            }
+            self->portal_refresh_tick_ = lv_tick_get();
+            self->portal_files_generation_.set(self->portal_files_generation_.value() + 1);
+        }
+        if (self->portal_list_job_.valid() &&
+            self->portal_list_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto listing = self->portal_list_job_.get();
+            self->portal_message_ = listing.message;
+            if (listing.ok) {
+                self->portal_external_files_ = std::move(listing.files);
+                self->portal_selected_.assign(self->portal_external_files_.size(), false);
+                self->portal_cursor_ = 0;
+            } else {
+                self->portal_summary_ = true;
+                self->portal_view_ = PortalView::Devices;
+                self->portal_cursor_ = self->portal_mount_cursor_;
+                self->portal_external_files_.clear();
+                self->portal_selected_.clear();
+            }
+            self->portal_refresh_tick_ = lv_tick_get();
+            self->portal_files_generation_.set(self->portal_files_generation_.value() + 1);
+        }
+        if (self->portal_import_job_.valid() &&
+            self->portal_import_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            self->portal_message_ = self->portal_import_job_.get();
+            self->portal_summary_ = true;
+            self->portal_import_cancel_ = false;
+            self->portal_import_total_ = 0;
+            self->portal_import_done_ = 0;
+            self->refresh_portal_storage();
+        } else if (self->portal_import_job_.valid() &&
+                   self->model_.current_page() == model::AppPage::PortalFiles) {
+            self->portal_files_generation_.set(self->portal_files_generation_.value() + 1);
+        } else if (!self->portal_mount_job_.valid() && !self->portal_list_job_.valid() &&
+                   self->model_.current_page() == model::AppPage::PortalFiles &&
+                   lv_tick_elaps(self->portal_refresh_tick_) >= 1000) {
+            self->refresh_portal_storage();
+        }
+        if (self->credential_devices_job_.valid() &&
+            self->credential_devices_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            self->credential_import_devices_ = self->credential_devices_job_.get();
+            self->credential_import_cursor_ = 0;
+            self->credential_import_message_ = self->credential_import_devices_.empty() ?
+                "Insert a USB storage device" : "Select USB storage";
+            self->credential_import_generation_.set(self->credential_import_generation_.value() + 1);
+        }
+        if (self->credential_mount_job_.valid() &&
+            self->credential_mount_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto mounted = self->credential_mount_job_.get();
+            self->credential_import_message_ = mounted.first.message;
+            if (mounted.first.ok && self->credential_import_device_cursor_ < self->credential_import_devices_.size()) {
+                self->credential_import_devices_[self->credential_import_device_cursor_] = std::move(mounted.second);
+                self->start_credential_inspection();
+            } else self->credential_import_generation_.set(self->credential_import_generation_.value() + 1);
+        }
+        if (self->credential_inspect_job_.valid() &&
+            self->credential_inspect_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto inspected = self->credential_inspect_job_.get();
+            self->credential_import_message_ = inspected.message;
+            if (inspected.ok) {
+                self->credential_import_view_ = CredentialImportView::Fields;
+                self->credential_import_fields_ = std::move(inspected.fields);
+                self->credential_import_found_mask_ = inspected.found_mask;
+                self->credential_import_cursor_ = 0;
+                self->credential_import_marked_.fill(false);
+            }
+            self->credential_import_generation_.set(self->credential_import_generation_.value() + 1);
+        }
+        if (self->credential_import_job_.valid() &&
+            self->credential_import_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto imported = self->credential_import_job_.get();
+            self->credential_import_message_ = imported.message;
+            if (imported.ok && imported.imported) {
+                const auto changed = self->credential_import_pending_mask_ & self->credential_import_found_mask_;
+                if (changed & (platform::portal::kCredentialWigleApiName |
+                               platform::portal::kCredentialWigleTokenKey)) self->wigle_check_ = "Not checked";
+                if (changed & platform::portal::kCredentialWdgWarsApiKey) self->wdg_check_ = "Not checked";
+                self->credential_import_marked_.fill(false);
+                self->marauder_menu_generation_subject_.set(self->marauder_menu_generation_subject_.value() + 1);
+            }
+            self->credential_import_pending_mask_ = 0;
+            self->credential_import_generation_.set(self->credential_import_generation_.value() + 1);
         }
         if (self->credential_check_job_.valid() &&
             self->credential_check_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

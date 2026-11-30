@@ -54,6 +54,7 @@ enum class MarauderMenuAction {
     OpenTraffic,
     OpenPcapFiles,
     OpenWardriveFiles,
+    OpenPortalFiles,
     OpenMapPacks,
     CycleTrafficSource,
     OpenAdapters,
@@ -73,6 +74,7 @@ enum class MarauderMenuAction {
     WigleName,
     WigleToken,
     WdgKey,
+    ImportCredentials,
     CheckWigle,
     CheckWdg,
 };

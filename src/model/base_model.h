@@ -23,10 +23,12 @@ enum class AppPage {
     Traffic,
     PcapFiles,
     WardriveFiles,
+    PortalFiles,
     RemoteId,
     GpsTool,
     MapPacks,
     BluetoothCapture,
+    CredentialImport,
 };
 
 std::string saved_gps_id();

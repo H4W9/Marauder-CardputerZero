@@ -175,13 +175,14 @@ int main() {
     select_index(menu, 2);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
-                               MarauderMenuAction::OpenWardriveFiles, MarauderMenuAction::Reserve,
-                               MarauderMenuAction::CycleCache}, failure, 90)) return failure;
+                               MarauderMenuAction::OpenWardriveFiles, MarauderMenuAction::OpenPortalFiles,
+                               MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();
     select_index(menu, 3);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::UploadPolicy, MarauderMenuAction::WigleName,
                                MarauderMenuAction::WigleToken, MarauderMenuAction::WdgKey,
+                               MarauderMenuAction::ImportCredentials,
                                MarauderMenuAction::CheckWigle, MarauderMenuAction::CheckWdg},
                         failure, 100)) return failure;
     menu.back();
