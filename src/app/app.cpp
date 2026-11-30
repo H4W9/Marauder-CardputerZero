@@ -187,6 +187,10 @@ private:
         }
         if (key == 'p' || key == 'P') {
             if (!long_pressed) {
+                if (view_model_.pcap_storage_busy()) {
+                    toast_->show("Wait for PCAP USB operation to finish", view::widgets::ToastTone::Warning, 3200);
+                    return true;
+                }
                 if (view_model_.current_page() == model::AppPage::BluetoothCapture && !view_model_.pcap_active()) {
                     toast_->show("BLE PCAP recording is not available", view::widgets::ToastTone::Warning, 3200);
                     return true;
@@ -266,6 +270,11 @@ private:
                 view_model_.remote_back();
                 return true;
             }
+            if (view_model_.current_page() == model::AppPage::PcapFiles &&
+                view_model_.pcap_view() == viewmodel::BaseViewModel::PcapView::Devices) {
+                view_model_.pcap_export_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::PcapFiles && view_model_.pcap_details()) {
                 view_model_.toggle_pcap_details();
                 return true;
@@ -341,9 +350,21 @@ private:
         }
 
         if (view_model_.current_page() == model::AppPage::PcapFiles) {
+            if (view_model_.pcap_view() == viewmodel::BaseViewModel::PcapView::Devices) {
+                if (view_model_.pcap_exporting() || view_model_.pcap_mounting() || view_model_.pcap_discovering())
+                    return true;
+                if (action == NavigationAction::Previous) { view_model_.move_pcap_device(-1); return true; }
+                if (action == NavigationAction::Next) { view_model_.move_pcap_device(1); return true; }
+                if (key == LV_KEY_ENTER || (action == NavigationAction::Primary && key != LV_KEY_ENTER)) {
+                    view_model_.pcap_export_activate(); return true;
+                }
+                if (key == 'r' || key == 'R') { view_model_.refresh_pcap_devices(); return true; }
+                return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.move_pcap_file(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_pcap_file(1); return true; }
             if (key == LV_KEY_ENTER) { view_model_.toggle_pcap_details(); return true; }
+            if (key == 'e' || key == 'E') { view_model_.pcap_show_export_devices(); return true; }
             if (key == LV_KEY_DEL && !view_model_.selected_pcap_name().empty()) {
                 show_confirmation("Delete selected capture?", "Enter  Delete", DialogAction::DeletePcap);
                 return true;

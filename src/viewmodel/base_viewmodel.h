@@ -105,6 +105,22 @@ public:
     lv_subject_t* pcap_files_subject() { return pcap_files_generation_.native(); }
     std::string selected_pcap_name() const;
     std::string delete_selected_pcap();
+    enum class PcapView { Files, Devices };
+    void pcap_show_export_devices();
+    void refresh_pcap_devices(bool clear_message = true);
+    void move_pcap_device(int direction);
+    void pcap_export_activate();
+    void pcap_export_back();
+    void pcap_cancel_export();
+    PcapView pcap_view() const { return pcap_view_; }
+    const auto& pcap_devices() const { return pcap_devices_; }
+    std::size_t pcap_device_cursor() const { return pcap_device_cursor_; }
+    bool pcap_exporting() const { return pcap_export_job_.valid(); }
+    bool pcap_mounting() const { return pcap_mount_job_.valid(); }
+    bool pcap_discovering() const { return pcap_devices_job_.valid(); }
+    bool pcap_storage_busy() const {
+        return pcap_devices_job_.valid() || pcap_mount_job_.valid() || pcap_export_job_.valid();
+    }
     void show_wardrive_files_page();
     void refresh_wardrive_files();
     void move_wardrive_file(int direction);
@@ -586,6 +602,16 @@ private:
     std::size_t pcap_cursor_{};
     bool pcap_details_{};
     std::string pcap_message_;
+    PcapView pcap_view_{PcapView::Files};
+    std::vector<platform::portal::UsbMount> pcap_devices_;
+    std::size_t pcap_device_cursor_{};
+    std::string pcap_export_name_;
+    std::shared_ptr<std::atomic<bool>> pcap_export_cancel_{std::make_shared<std::atomic<bool>>(false)};
+    std::future<std::vector<platform::portal::UsbMount>> pcap_devices_job_;
+    std::future<std::pair<platform::portal::Result, platform::portal::UsbMount>> pcap_mount_job_;
+    std::future<platform::portal::Result> pcap_export_job_;
+    uint32_t pcap_device_refresh_tick_{};
+    bool pcap_export_result_visible_{};
     reactive::IntSubject wardrive_files_generation_{0};
     std::vector<platform::wardrive::FileInfo> wardrive_files_;
     std::size_t wardrive_cursor_{};

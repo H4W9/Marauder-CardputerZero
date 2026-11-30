@@ -16,6 +16,10 @@
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
+#include <sys/types.h>
+#if defined(__linux__)
+#include <sys/sysmacros.h>
+#endif
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -306,6 +310,78 @@ bool same_file(const struct stat& before, const struct stat& after) {
            before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
            before.st_ctim.tv_sec == after.st_ctim.tv_sec &&
            before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+}
+
+bool pcap_name(const std::string& name) {
+    if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos ||
+        name.find('\0') != std::string::npos || fs::path(name).filename() != name)
+        return false;
+    auto extension = fs::path(name).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension == ".pcap";
+}
+
+bool current_writable_mount(const UsbMount& expected, const Paths& paths, int root_fd = -1) {
+    if (expected.mount_id.empty() || expected.device_id.empty() || expected.disk_sequence.empty() ||
+        expected.mount_path.empty()) return false;
+    const auto mounted = usb_mounts(paths);
+    const auto found = std::find_if(mounted.begin(), mounted.end(), [&](const auto& item) {
+        return item.interface == expected.interface && item.mount_path == expected.mount_path &&
+               item.mount_id == expected.mount_id && item.device_id == expected.device_id &&
+               item.disk_sequence == expected.disk_sequence;
+    });
+    if (found == mounted.end() || found->read_only) return false;
+    if (root_fd < 0) return true;
+    struct stat status {};
+    if (::fstat(root_fd, &status) != 0) return false;
+    return std::to_string(::major(status.st_dev)) + ":" + std::to_string(::minor(status.st_dev)) ==
+           expected.device_id;
+}
+
+Fd open_or_create_directory_at(int parent, const char* name) {
+    int child = ::openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (child < 0 && errno == ENOENT) {
+        const bool created = ::mkdirat(parent, name, 0755) == 0;
+        if (!created && errno != EEXIST) return {};
+        const char* fail_sync = std::getenv("MARAUDER_TEST_PCAP_FAIL_PARENT_FSYNC");
+        if (created && ((fail_sync && std::string(fail_sync) == name) || ::fsync(parent) != 0))
+            return {};
+        child = ::openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    }
+    return Fd(child);
+}
+
+Fd open_pcap_mount_root(const UsbMount& mount, const Paths& paths) {
+    Fd root(::open(mount.mount_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!root || !current_writable_mount(mount, paths, root.get())) return {};
+    return root;
+}
+
+Fd open_pcap_export_directory(int root_fd, bool create) {
+    auto marauder = create ? open_or_create_directory_at(root_fd, "Marauder") :
+        Fd(::openat(root_fd, "Marauder", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!marauder) return {};
+    return create ? open_or_create_directory_at(marauder.get(), "pcap") :
+        Fd(::openat(marauder.get(), "pcap", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+}
+
+void cleanup_pcap_export_temps(const UsbMount& mount, const Paths& paths, pid_t pid) {
+    Fd root = open_pcap_mount_root(mount, paths);
+    if (!root) return;
+    Fd directory = open_pcap_export_directory(root.get(), false);
+    if (!directory) return;
+    const int duplicate = ::dup(directory.get());
+    if (duplicate < 0) return;
+    DIR* entries = ::fdopendir(duplicate);
+    if (!entries) { ::close(duplicate); return; }
+    const auto prefix = ".pcap-export-" + std::to_string(pid) + "-";
+    while (auto* entry = ::readdir(entries)) {
+        const std::string name(entry->d_name);
+        if (name.rfind(prefix, 0) == 0) ::unlinkat(directory.get(), name.c_str(), 0);
+    }
+    ::closedir(entries);
+    ::fsync(directory.get());
 }
 
 constexpr const char* kCredentialJournal = ".credential-import-journal";
@@ -670,6 +746,152 @@ Result mount_usb(UsbMount& device, const Paths& paths) {
     if (found == mounted.end()) return failure("USB storage mounted but is not accessible");
     device = *found;
     return {true, "USB storage ready"};
+}
+
+Result export_pcap(const UsbMount& mount, const fs::path& source_root,
+                   const std::string& name, bool recording_active,
+                   const Paths& paths, const std::atomic<bool>* cancel, int commit_ack_fd) {
+    if (recording_active) return failure("Stop recording before exporting");
+    if (cancel && cancel->load()) return failure("Export cancelled");
+    if (!pcap_name(name)) return failure("Invalid capture filename");
+    if (mount.read_only) return failure("USB storage is read-only");
+    Fd mount_root = open_pcap_mount_root(mount, paths);
+    if (!mount_root) return failure("USB storage changed, is read-only, or was removed");
+    if (std::getenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_MOUNT_OPEN")) ::usleep(300000);
+
+    Fd source_directory(::open(source_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!source_directory) return failure("Capture directory is unavailable");
+    struct stat listed {};
+    if (::fstatat(source_directory.get(), name.c_str(), &listed, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(listed.st_mode)) return failure("Capture source is not a regular file");
+    Fd source(::openat(source_directory.get(), name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!source) return failure("Capture file is unavailable");
+    struct stat source_before {};
+    if (::fstat(source.get(), &source_before) != 0 || !S_ISREG(source_before.st_mode) ||
+        source_before.st_dev != listed.st_dev || source_before.st_ino != listed.st_ino ||
+        source_before.st_size < 0 || source_before.st_nlink != 1)
+        return failure("Capture source changed, is hard-linked, or is invalid");
+
+    Fd destination = open_pcap_export_directory(mount_root.get(), true);
+    if (!destination) return failure("Could not create USB Marauder/pcap safely");
+    struct stat existing {};
+    if (::fstatat(destination.get(), name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(existing.st_mode)) return failure("USB destination is not a regular file");
+    } else if (errno != ENOENT) return failure("Could not validate USB destination");
+
+    struct statvfs storage {};
+    if (::fstatvfs(destination.get(), &storage) != 0) return failure("Could not check USB free space");
+    const auto bytes = static_cast<std::uint64_t>(source_before.st_size);
+    const auto blocks = static_cast<std::uint64_t>(storage.f_bavail);
+    const auto block_size = static_cast<std::uint64_t>(storage.f_frsize);
+    if (block_size == 0 || (bytes / block_size + (bytes % block_size != 0)) > blocks)
+        return failure("Not enough free space on USB storage");
+
+    static std::atomic<unsigned long> sequence{0};
+    std::string temporary;
+    Fd output;
+    for (unsigned attempt = 0; attempt < 32 && !output; ++attempt) {
+        temporary = ".pcap-export-" + std::to_string(::getpid()) + "-" +
+                    std::to_string(sequence.fetch_add(1));
+        output = Fd(::openat(destination.get(), temporary.c_str(),
+                             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+        if (!output && errno != EEXIST) return failure("Could not stage PCAP on USB storage");
+    }
+    if (!output) return failure("Could not stage PCAP on USB storage");
+    const auto remove_temporary = [&] { ::unlinkat(destination.get(), temporary.c_str(), 0); };
+    std::array<char, 64 * 1024> buffer{};
+    std::uint64_t copied = 0;
+    while (copied < bytes) {
+        if (cancel && cancel->load()) { remove_temporary(); return failure("Export cancelled"); }
+        const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), bytes - copied));
+        const auto count = ::read(source.get(), buffer.data(), wanted);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0 || !write_all(output.get(), buffer.data(), static_cast<std::size_t>(count))) {
+            remove_temporary(); return failure("Could not copy PCAP to USB storage");
+        }
+        copied += static_cast<std::uint64_t>(count);
+    }
+    if (std::getenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COPY")) ::usleep(300000);
+    struct stat source_after {};
+    if (::fstat(source.get(), &source_after) != 0 || !same_file(source_before, source_after)) {
+        remove_temporary(); return failure("Capture source changed during export");
+    }
+    if (::fsync(output.get()) != 0) { remove_temporary(); return failure("Could not sync staged PCAP"); }
+    output = Fd();
+    if (cancel && cancel->load()) { remove_temporary(); return failure("Export cancelled"); }
+    if (!current_writable_mount(mount, paths, mount_root.get())) {
+        remove_temporary(); return failure("USB storage changed during export");
+    }
+    if (::renameat(destination.get(), temporary.c_str(), destination.get(), name.c_str()) != 0) {
+        remove_temporary(); return failure("Could not commit PCAP export");
+    }
+    if (::fsync(destination.get()) != 0) return failure("PCAP exported but directory sync failed");
+    if (commit_ack_fd >= 0 && !write_all(commit_ack_fd, "C\n", 2))
+        return failure("PCAP export committed but acknowledgement failed");
+    if (std::getenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COMMIT")) ::usleep(300000);
+    return {true, "Exported to USB Marauder/pcap"};
+}
+
+Result export_pcap_isolated(const UsbMount& mount, const fs::path& source_root,
+                            const std::string& name, bool recording_active,
+                            const Paths& paths, const std::atomic<bool>* cancel,
+                            unsigned timeout_seconds) {
+    if (recording_active) return failure("Stop recording before exporting");
+    if (cancel && cancel->load()) return failure("Export cancelled");
+    int output_pipe[2]{};
+    if (::pipe(output_pipe) != 0) return failure("Could not create export worker pipe");
+    const pid_t child = ::fork();
+    if (child < 0) {
+        ::close(output_pipe[0]); ::close(output_pipe[1]);
+        return failure("Could not start PCAP export worker");
+    }
+    if (child == 0) {
+        ::close(output_pipe[0]);
+        ::dup2(output_pipe[1], STDOUT_FILENO);
+        ::close(output_pipe[1]);
+        ::execl("/proc/self/exe", "/proc/self/exe", "--pcap-export-helper",
+                mount.interface.c_str(), mount.mount_path.c_str(), mount.mount_id.c_str(),
+                mount.device_id.c_str(), mount.disk_sequence.c_str(), source_root.c_str(), name.c_str(),
+                paths.mountinfo.c_str(), paths.sys_class_block.c_str(), paths.dev_disk_by_label.c_str(),
+                paths.dev_root.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    ::close(output_pipe[1]);
+    int status{};
+    bool finished = false, cancelled = false;
+    const unsigned attempts = std::max(1U, std::min(timeout_seconds, 3600U) * 10U);
+    for (unsigned attempt = 0; attempt < attempts; ++attempt) {
+        const auto waited = ::waitpid(child, &status, WNOHANG);
+        if (waited == child) { finished = true; break; }
+        if (waited < 0 && errno != EINTR) break;
+        if (cancel && cancel->load()) { cancelled = true; break; }
+        ::usleep(100000);
+    }
+    if (!finished) {
+        ::kill(child, SIGKILL);
+        while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    }
+    std::string message;
+    char buffer[256];
+    while (true) {
+        const auto count = ::read(output_pipe[0], buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        if (message.size() < 512) message.append(buffer, std::min<std::size_t>(count, 512 - message.size()));
+    }
+    ::close(output_pipe[0]);
+    const bool committed = message.rfind("C\n", 0) == 0;
+    if (committed) {
+        message.erase(0, 2);
+        return {true, message.empty() ? "Exported to USB Marauder/pcap" : message};
+    }
+    if (message.rfind("E\n", 0) == 0) message.erase(0, 2);
+    cleanup_pcap_export_temps(mount, paths, child);
+    if (cancelled) return failure("Export cancelled");
+    if (!finished) return failure("PCAP export timed out");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return failure(message.empty() ? "PCAP export failed" : message.c_str());
+    return failure(message.empty() ? "PCAP export failed" : message.c_str());
 }
 
 std::vector<HtmlFile> list_mount_html(const UsbMount& mount) {
@@ -1113,6 +1335,18 @@ HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_
 }
 
 int portal_helper_main(int argc, char** argv) {
+    if (argc == 13 && std::string(argv[1]) == "--pcap-export-helper") {
+        UsbMount mount;
+        mount.interface = argv[2]; mount.mount_path = argv[3]; mount.mount_id = argv[4];
+        mount.device_id = argv[5]; mount.disk_sequence = argv[6];
+        Paths paths;
+        paths.mountinfo = argv[9]; paths.sys_class_block = argv[10];
+        paths.dev_disk_by_label = argv[11]; paths.dev_root = argv[12];
+        const auto result = export_pcap(mount, argv[7], argv[8], false, paths, nullptr, STDOUT_FILENO);
+        if (!result.ok) write_all(STDOUT_FILENO, "E\n", 2);
+        write_all(STDOUT_FILENO, result.message.data(), result.message.size());
+        return result.ok ? 0 : 2;
+    }
     if (argc == 14 && std::string(argv[1]) == "--portal-credential-helper") {
         std::uint32_t selection{};
         try {

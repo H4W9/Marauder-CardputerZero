@@ -7,12 +7,15 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <string>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -38,7 +41,8 @@ void put(const fs::path& path, const std::string& value) {
 
 int main(int argc, char** argv) {
     using namespace platform::portal;
-    if (argc > 1 && std::string(argv[1]).rfind("--portal-", 0) == 0)
+    if (argc > 1 && (std::string(argv[1]).rfind("--portal-", 0) == 0 ||
+                     std::string(argv[1]) == "--pcap-export-helper"))
         return portal_helper_main(argc, argv);
     const auto scratch = fs::temp_directory_path() /
         ("marauder-portal-storage-" +
@@ -66,16 +70,21 @@ int main(int argc, char** argv) {
     fs::create_directories(usb_fuse);
     fs::create_directories(internal_device);
     fs::create_directories(labels);
+    struct stat mount_status {};
+    assert(::stat(mount.c_str(), &mount_status) == 0);
+    const auto mount_device = std::to_string(::major(mount_status.st_dev)) + ":" +
+                              std::to_string(::minor(mount_status.st_dev));
+    const std::string internal_device_id = mount_device == "259:1" ? "259:2" : "259:1";
     put(usb_device.parent_path() / "diskseq", "101\n");
     put(usb_unmounted.parent_path() / "diskseq", "202\n");
     put(usb_fuse.parent_path() / "diskseq", "303\n");
-    put(usb_device / "dev", "8:1\n");
+    put(usb_device / "dev", mount_device + "\n");
     put(usb_device / "partition", "1\n");
     put(usb_unmounted / "dev", "8:17\n");
     put(usb_unmounted / "partition", "1\n");
     put(usb_fuse / "dev", "8:33\n");
     put(usb_fuse / "partition", "1\n");
-    put(internal_device / "dev", "259:1\n");
+    put(internal_device / "dev", internal_device_id + "\n");
     fs::create_symlink(usb_device, sys / "sda1");
     fs::create_symlink(usb_unmounted, sys / "sdb1");
     fs::create_symlink(usb_fuse, sys / "sdc1");
@@ -86,14 +95,14 @@ int main(int argc, char** argv) {
 
     const auto mountinfo = scratch / "mountinfo";
     std::ofstream mounts(mountinfo);
-    mounts << "20 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n";
-    mounts << "21 1 8:1 / " << mount_escape(mount)
+    mounts << "20 1 " << mount_device << " / / rw,relatime - ext4 /dev/sda1 rw\n";
+    mounts << "21 1 " << mount_device << " / " << mount_escape(mount)
            << " ro,nosuid,nodev - vfat /dev/sda1 ro\n";
-    mounts << "22 1 259:1 / " << mount_escape(non_usb_mount)
+    mounts << "22 1 " << internal_device_id << " / " << mount_escape(non_usb_mount)
            << " rw - ext4 /dev/nvme0n1p1 rw\n";
     mounts << "24 1 0:55 / " << mount_escape(fuse_mount)
            << " rw,nosuid,nodev - fuseblk /dev/sdc1 rw\n";
-    mounts << "23 1 8:1 / " << mount_escape(scratch / "missing")
+    mounts << "23 1 " << mount_device << " / " << mount_escape(scratch / "missing")
            << " rw - vfat /dev/sda1 rw\n";
     mounts.close();
 
@@ -149,9 +158,11 @@ int main(int argc, char** argv) {
     assert(contents(local) == "replacement portal");
     const auto original_mountinfo = contents(mountinfo);
     auto replaced_mountinfo = original_mountinfo;
-    const auto identity = replaced_mountinfo.find("21 1 8:1");
+    const auto original_identity = "21 1 " + mount_device;
+    const auto replacement_identity = "91 1 " + mount_device;
+    const auto identity = replaced_mountinfo.find(original_identity);
     assert(identity != std::string::npos);
-    replaced_mountinfo.replace(identity, std::string("21 1 8:1").size(), "91 1 8:1");
+    replaced_mountinfo.replace(identity, original_identity.size(), replacement_identity);
     put(mountinfo, replaced_mountinfo);
     assert(!import_html(*portal_drive, "index.HTML", 0, paths).ok);
     put(mountinfo, original_mountinfo);
@@ -412,6 +423,149 @@ int main(int argc, char** argv) {
     auto stale_mount = *portal_drive;
     stale_mount.disk_sequence = "changed";
     assert(!import_credentials(stale_mount, paths).ok);
+
+    // PCAP export uses the same pinned removable-media identity and writes only
+    // to USB/Marauder/pcap, replacing an existing regular file atomically.
+    auto writable_mountinfo = original_mountinfo;
+    const std::string read_only_options = " ro,nosuid,nodev - vfat /dev/sda1 ro";
+    const auto read_only_at = writable_mountinfo.find(read_only_options);
+    assert(read_only_at != std::string::npos);
+    writable_mountinfo.replace(read_only_at, read_only_options.size(),
+                               " rw,nosuid,nodev - vfat /dev/sda1 rw");
+    put(mountinfo, writable_mountinfo);
+    const auto writable_mounts = usb_mounts(paths);
+    const auto writable_drive = std::find_if(writable_mounts.begin(), writable_mounts.end(), [](const auto& item) {
+        return item.interface == "/dev/sda1";
+    });
+    assert(writable_drive != writable_mounts.end() && !writable_drive->read_only);
+    const auto captures = scratch / "captures";
+    fs::create_directory(captures);
+    put(captures / "capture.pcap", "pcap-one");
+    assert(!export_pcap(*writable_drive, captures, "../capture.pcap", false, paths).ok);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", true, paths).ok);
+    assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    const auto exported = mount / "Marauder" / "pcap" / "capture.pcap";
+    assert(contents(exported) == "pcap-one");
+
+    // A path replacement after the mount was opened cannot redirect writes:
+    // all work remains relative to the validated mount dirfd.
+    assert(::setenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_MOUNT_OPEN", "1", 1) == 0);
+    put(captures / "capture.pcap", "fd-pinned");
+    auto fd_pinned_export = std::async(std::launch::async, [&] {
+        return export_pcap(*writable_drive, captures, "capture.pcap", false, paths);
+    });
+    ::usleep(100000);
+    const auto original_mount = scratch / "original-mount";
+    fs::rename(mount, original_mount);
+    fs::create_directory(mount);
+    assert(fd_pinned_export.get().ok);
+    assert(contents(original_mount / "Marauder" / "pcap" / "capture.pcap") == "fd-pinned");
+    assert(!fs::exists(mount / "Marauder"));
+    fs::remove(mount);
+    fs::rename(original_mount, mount);
+    assert(::unsetenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_MOUNT_OPEN") == 0);
+    put(captures / "capture.pcap", "pcap-replacement");
+    assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    assert(contents(exported) == "pcap-replacement");
+
+    fs::create_symlink(captures / "capture.pcap", captures / "linked.pcap");
+    assert(!export_pcap(*writable_drive, captures, "linked.pcap", false, paths).ok);
+    fs::create_hard_link(captures / "capture.pcap", captures / "hardlinked.pcap");
+    assert(!export_pcap(*writable_drive, captures, "hardlinked.pcap", false, paths).ok);
+    fs::remove(captures / "hardlinked.pcap");
+    fs::create_directory(captures / "directory.pcap");
+    assert(!export_pcap(*writable_drive, captures, "directory.pcap", false, paths).ok);
+    const auto outside_export = scratch / "outside-export";
+    put(outside_export, "outside-safe");
+    fs::remove(exported);
+    fs::create_symlink(outside_export, exported);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    assert(contents(outside_export) == "outside-safe");
+    fs::remove(exported);
+    fs::create_directory(exported);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    fs::remove(exported);
+    fs::remove_all(mount / "Marauder");
+    const auto outside_directory = scratch / "outside-directory";
+    fs::create_directory(outside_directory);
+    fs::create_symlink(outside_directory, mount / "Marauder");
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    fs::remove(mount / "Marauder");
+    assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+
+    // Both newly-created directory entries require a successful parent fsync.
+    fs::remove_all(mount / "Marauder");
+    assert(::setenv("MARAUDER_TEST_PCAP_FAIL_PARENT_FSYNC", "Marauder", 1) == 0);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    assert(::unsetenv("MARAUDER_TEST_PCAP_FAIL_PARENT_FSYNC") == 0);
+    fs::remove_all(mount / "Marauder");
+    fs::create_directory(mount / "Marauder");
+    assert(::setenv("MARAUDER_TEST_PCAP_FAIL_PARENT_FSYNC", "pcap", 1) == 0);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    assert(::unsetenv("MARAUDER_TEST_PCAP_FAIL_PARENT_FSYNC") == 0);
+    fs::remove_all(mount / "Marauder");
+    assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+
+    put(mountinfo, original_mountinfo);
+    assert(!export_pcap(*portal_drive, captures, "capture.pcap", false, paths).ok);
+    put(mountinfo, replaced_mountinfo);
+    assert(!export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
+    put(mountinfo, writable_mountinfo);
+
+    struct statvfs usb_space {};
+    assert(::statvfs(mount.c_str(), &usb_space) == 0);
+    const auto available_bytes = static_cast<std::uint64_t>(usb_space.f_bavail) * usb_space.f_frsize;
+    const auto oversized_pcap = captures / "oversized.pcap";
+    std::error_code resize_error;
+    fs::resize_file(oversized_pcap, available_bytes + 1, resize_error);
+    if (!resize_error) assert(!export_pcap(*writable_drive, captures, "oversized.pcap", false, paths).ok);
+    fs::remove(oversized_pcap);
+
+    assert(::setenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COPY", "1", 1) == 0);
+    put(captures / "capture.pcap", "stable-source");
+    auto source_swap = std::async(std::launch::async, [&] {
+        return export_pcap(*writable_drive, captures, "capture.pcap", false, paths);
+    });
+    ::usleep(100000);
+    put(captures / "capture.pcap", "changed-source");
+    assert(!source_swap.get().ok);
+
+    put(captures / "capture.pcap", "stable-source");
+    auto mount_swap = std::async(std::launch::async, [&] {
+        return export_pcap(*writable_drive, captures, "capture.pcap", false, paths);
+    });
+    ::usleep(100000);
+    put(mountinfo, replaced_mountinfo);
+    assert(!mount_swap.get().ok);
+    put(mountinfo, writable_mountinfo);
+
+    std::atomic<bool> export_cancel{false};
+    auto cancelled_export = std::async(std::launch::async, [&] {
+        return export_pcap(*writable_drive, captures, "capture.pcap", false, paths, &export_cancel);
+    });
+    ::usleep(100000);
+    export_cancel = true;
+    assert(!cancelled_export.get().ok);
+    assert(export_pcap_isolated(*writable_drive, captures, "capture.pcap", false, paths, nullptr, 0).ok == false);
+    assert(::unsetenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COPY") == 0);
+    for (const auto& entry : fs::directory_iterator(mount / "Marauder" / "pcap"))
+        assert(entry.path().filename().string().rfind(".pcap-export-", 0) != 0);
+    put(captures / "capture.pcap", "isolated-success");
+    assert(export_pcap_isolated(*writable_drive, captures, "capture.pcap", false, paths, nullptr, 5).ok);
+    assert(contents(exported) == "isolated-success");
+
+    // Cancellation after rename and destination-directory fsync must report
+    // the durable commit, not a false failure.
+    assert(::setenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COMMIT", "1", 1) == 0);
+    std::atomic<bool> commit_cancel{false};
+    auto committed_export = std::async(std::launch::async, [&] {
+        return export_pcap_isolated(*writable_drive, captures, "capture.pcap", false,
+                                    paths, &commit_cancel, 5);
+    });
+    ::usleep(150000);
+    commit_cancel = true;
+    assert(committed_export.get().ok);
+    assert(::unsetenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COMMIT") == 0);
 
     const auto unsafe_home = scratch / "unsafe-home";
     fs::create_directories(unsafe_home);

@@ -80,6 +80,17 @@ struct CredentialInspectResult {
 std::vector<UsbMount> usb_mounts(const Paths& paths = {});
 std::vector<UsbMount> usb_devices(const Paths& paths = {});
 Result mount_usb(UsbMount& device, const Paths& paths = {});
+// Exports a root-level .pcap capture to <USB>/Marauder/pcap. An existing file
+// with the same name is atomically replaced only after the staged copy is
+// synced and both source and removable-media identities are revalidated.
+Result export_pcap(const UsbMount& mount, const std::filesystem::path& source_root,
+                   const std::string& name, bool recording_active,
+                   const Paths& paths = {}, const std::atomic<bool>* cancel = nullptr,
+                   int commit_ack_fd = -1);
+Result export_pcap_isolated(const UsbMount& mount, const std::filesystem::path& source_root,
+                            const std::string& name, bool recording_active,
+                            const Paths& paths = {}, const std::atomic<bool>* cancel = nullptr,
+                            unsigned timeout_seconds = 120);
 std::vector<HtmlFile> list_mount_html(const UsbMount& mount);
 HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_seconds = 15);
 std::filesystem::path local_directory(const Paths& paths = {});

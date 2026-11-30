@@ -63,7 +63,7 @@ bool eapol_key(const uint8_t* frame, std::size_t length, unsigned control, Eapol
 }
 
 bool radiotap(const uint8_t* bytes, std::size_t size, std::size_t& header,
-              int& frequency, int& rssi, bool& has_rssi) {
+              int& frequency, int& rssi, bool& has_rssi, bool* trailing_fcs = nullptr) {
     if (!bytes || size < 8 || bytes[0] != 0) return false;
     header = le16(bytes + 2);
     if (header < 8 || header > size) return false;
@@ -75,6 +75,7 @@ bool radiotap(const uint8_t* bytes, std::size_t size, std::size_t& header,
         bitmap_end += 4;
     } while (present & (1u << 31));
     const unsigned first = le32(bytes + 4);
+    if (trailing_fcs) *trailing_fcs = false;
     std::size_t cursor = bitmap_end;
     constexpr unsigned widths[] = {8, 1, 1, 4, 2, 1};
     constexpr unsigned alignments[] = {8, 1, 1, 2, 2, 1};
@@ -82,6 +83,7 @@ bool radiotap(const uint8_t* bytes, std::size_t size, std::size_t& header,
         if (!(first & (1u << bit))) continue;
         cursor = aligned(cursor, alignments[bit]);
         if (cursor + widths[bit] > header) return false;
+        if (bit == 1 && trailing_fcs) *trailing_fcs = (bytes[cursor] & 0x10) != 0;
         if (bit == 3) frequency = static_cast<int>(le16(bytes + cursor));
         if (bit == 5) { rssi = static_cast<int8_t>(bytes[cursor]); has_rssi = true; }
         cursor += widths[bit];
@@ -245,11 +247,18 @@ bool merge_probe_request(std::vector<ProbeRequestRecord>& records,
 bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservation& out) {
     out = {};
     std::size_t header{};
-    if (!radiotap(bytes, size, header, out.frequency_mhz, out.rssi, out.has_rssi) || header + 24 > size)
+    bool trailing_fcs = false;
+    if (!radiotap(bytes, size, header, out.frequency_mhz, out.rssi, out.has_rssi, &trailing_fcs) ||
+        header + 24 > size)
         return false;
     const auto* frame = bytes + header;
-    const auto length = size - header;
+    auto length = size - header;
+    if (trailing_fcs) {
+        if (length < 4) return false;
+        length -= 4;
+    }
     const unsigned control = le16(frame);
+    if ((control & 3) != 0) return false;
     const unsigned type = (control >> 2) & 3;
     const unsigned subtype = (control >> 4) & 15;
     const bool to_ds = (control & 0x0100) != 0;
@@ -289,6 +298,35 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
         if (primary == 14) out.advertised_frequency_mhz = 2484;
         else if (primary >= 1 && primary <= 13) out.advertised_frequency_mhz = 2407 + 5 * primary;
         else if (primary >= 30 && primary <= 177) out.advertised_frequency_mhz = 5000 + 5 * primary;
+    } else if (type == 0 && subtype == 11) {
+        if (length < 30 || (control & 0x0300) != 0) return false;
+        const unsigned algorithm = le16(frame + 24);
+        const unsigned sequence = le16(frame + 26);
+        const unsigned status = le16(frame + 28);
+        // Open System authentication has no algorithm-specific variable body.
+        // Other algorithms require deeper validation before they can safely
+        // contribute a target to the durable station inventory.
+        if (algorithm != 0 || (sequence != 1 && sequence != 2)) return false;
+        for (std::size_t pos = 30; pos < length;) {
+            if (pos + 2 > length) return false;
+            const std::size_t element_length = frame[pos + 1];
+            if (pos + 2 + element_length > length) return false;
+            pos += 2 + element_length;
+        }
+        bssid = frame + 16;
+        const auto* receiver = frame + 4;
+        const auto* sender = frame + 10;
+        if (!individual(bssid)) return false;
+        if (std::equal(bssid, bssid + 6, sender)) {
+            if (!individual(receiver)) return false;
+            client = receiver;
+            out.client_transmitted = false;
+        } else if (std::equal(bssid, bssid + 6, receiver)) {
+            if (!individual(sender)) return false;
+            client = sender;
+            out.client_transmitted = true;
+        } else return false;
+        if (out.client_transmitted ? (sequence != 1 || status != 0) : sequence != 2) return false;
     } else if (type == 2) {
         if (to_ds == from_ds) return false;
         bssid = to_ds ? frame + 4 : frame + 10;

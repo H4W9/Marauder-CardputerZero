@@ -165,6 +165,49 @@ void PcapFilesScreen::render() {
     }
     for (auto* part : {upload_label_, upload_bar_, batch_label_, batch_bar_})
         lv_obj_add_flag(part, LV_OBJ_FLAG_HIDDEN);
+    if (view_model().pcap_view() == viewmodel::BaseViewModel::PcapView::Devices) {
+        const auto& devices = view_model().pcap_devices();
+        const auto cursor = view_model().pcap_device_cursor();
+        const bool busy = view_model().pcap_mounting() || view_model().pcap_exporting() ||
+                          (view_model().pcap_discovering() && devices.empty());
+        lv_label_set_text(title_, view_model().pcap_exporting() ? "Exporting capture" :
+                                  view_model().pcap_mounting() ? "Mounting USB" : "Export to USB");
+        const auto count = std::to_string(devices.size()) + " drives";
+        lv_label_set_text(count_, count.c_str());
+        lv_obj_set_style_text_color(title_, colors.text, 0);
+        lv_obj_set_style_text_color(count_, colors.error, 0);
+        lv_obj_remove_flag(message_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(message_, 9, busy ? 28 : 101);
+        lv_obj_set_width(message_, 300);
+        lv_label_set_long_mode(message_, busy ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
+        lv_label_set_text(message_, view_model().pcap_message().c_str());
+        lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
+        constexpr std::size_t visible = 3;
+        if (cursor < first_) first_ = cursor;
+        if (cursor >= first_ + visible) first_ = cursor + 1 - visible;
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            auto& row = rows_[i];
+            const auto index = first_ + i;
+            if (busy || i >= visible || index >= devices.size()) {
+                lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue;
+            }
+            lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+            const bool focus = index == cursor;
+            lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
+            lv_obj_set_style_border_color(row.box, focus ? colors.error : colors.border, 0);
+            const auto name = devices[index].label.empty() ? devices[index].interface : devices[index].label;
+            const auto state = devices[index].mount_path.empty() ? "Unmounted - Enter mounts" :
+                               devices[index].read_only ? "Mounted read-only" : "Mounted - ready";
+            lv_label_set_text(row.name, name.c_str());
+            lv_label_set_text(row.meta, state);
+            lv_obj_set_style_text_color(row.name, colors.text, 0);
+            lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
+        }
+        set_key_guide(view_model().pcap_exporting() ? "Esc Cancel  Destination USB/Marauder/pcap" :
+                      view_model().pcap_mounting() || view_model().pcap_discovering() ? "Please wait" :
+                      "F/X Drives  Enter Export  R Refresh  Esc Back");
+        return;
+    }
     const auto& files = view_model().pcap_files();
     lv_obj_set_pos(message_, 9, 25);
     lv_label_set_long_mode(message_, LV_LABEL_LONG_WRAP);
@@ -180,7 +223,8 @@ void PcapFilesScreen::render() {
     if (details) {
         const auto& item = files[cursor];
         const auto text = view_model().screen_capture_name(item.name) + "\n\nSize  " + size_label(item.bytes) +
-            "\nSaved  " + item.modified + "\nFolder  ~/Documents/Marauder/pcap";
+            "\nSaved  " + item.modified + "\nFolder  ~/Documents/Marauder/pcap" +
+            "\nUSB  /Marauder/pcap (same name replaced)";
         lv_label_set_text(message_, text.c_str());
     } else if (files.empty()) {
         lv_label_set_text(message_, "No PCAP captures saved yet.\nSelect a monitor adapter and press P to record.");
@@ -206,6 +250,7 @@ void PcapFilesScreen::render() {
         lv_obj_set_style_text_color(row.name, colors.text, 0);
         lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
     }
-    set_key_guide(details ? "DEL Remove  Esc List  P Capture" : "F/X Files  Enter Info  DEL Remove  P Rec  Esc Back");
+    set_key_guide(details ? "E Export  DEL Remove  Esc List  P Capture" :
+                            "F/X Files  Enter Info  E Export  DEL Remove  P Rec");
 }
 } // namespace screen
