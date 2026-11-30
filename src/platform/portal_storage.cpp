@@ -11,11 +11,13 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
+#include <linux/fs.h>
 #include <sstream>
 #include <set>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #if defined(__linux__)
 #include <sys/sysmacros.h>
@@ -750,7 +752,8 @@ Result mount_usb(UsbMount& device, const Paths& paths) {
 
 Result export_pcap(const UsbMount& mount, const fs::path& source_root,
                    const std::string& name, bool recording_active,
-                   const Paths& paths, const std::atomic<bool>* cancel, int commit_ack_fd) {
+                   const Paths& paths, const std::atomic<bool>* cancel, int commit_ack_fd,
+                   PcapConflict conflict, int progress_fd) {
     if (recording_active) return failure("Stop recording before exporting");
     if (cancel && cancel->load()) return failure("Export cancelled");
     if (!pcap_name(name)) return failure("Invalid capture filename");
@@ -777,6 +780,11 @@ Result export_pcap(const UsbMount& mount, const fs::path& source_root,
     struct stat existing {};
     if (::fstatat(destination.get(), name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!S_ISREG(existing.st_mode)) return failure("USB destination is not a regular file");
+        if (conflict == PcapConflict::Skip) {
+            if (commit_ack_fd >= 0 && !write_all(commit_ack_fd, "C\n", 2))
+                return failure("PCAP skip acknowledgement failed");
+            return {true, "Skipped existing PCAP"};
+        }
     } else if (errno != ENOENT) return failure("Could not validate USB destination");
 
     struct statvfs storage {};
@@ -810,6 +818,7 @@ Result export_pcap(const UsbMount& mount, const fs::path& source_root,
             remove_temporary(); return failure("Could not copy PCAP to USB storage");
         }
         copied += static_cast<std::uint64_t>(count);
+        if (progress_fd >= 0) (void)::write(progress_fd, &copied, sizeof(copied));
     }
     if (std::getenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COPY")) ::usleep(300000);
     struct stat source_after {};
@@ -822,45 +831,88 @@ Result export_pcap(const UsbMount& mount, const fs::path& source_root,
     if (!current_writable_mount(mount, paths, mount_root.get())) {
         remove_temporary(); return failure("USB storage changed during export");
     }
-    if (::renameat(destination.get(), temporary.c_str(), destination.get(), name.c_str()) != 0) {
-        remove_temporary(); return failure("Could not commit PCAP export");
+    std::string exported_name = name;
+    if (conflict == PcapConflict::Replace) {
+        if (::renameat(destination.get(), temporary.c_str(), destination.get(), name.c_str()) != 0) {
+            remove_temporary(); return failure("Could not commit PCAP export");
+        }
+    } else {
+        const auto stem = name.substr(0, name.size() - 5);
+        bool renamed = false;
+        for (unsigned suffix = 0; suffix <= 999; ++suffix) {
+            exported_name = suffix ? stem + "_" + std::to_string(suffix) + ".pcap" : name;
+            if (::syscall(SYS_renameat2, destination.get(), temporary.c_str(),
+                          destination.get(), exported_name.c_str(), RENAME_NOREPLACE) == 0) {
+                renamed = true; break;
+            }
+            if (errno != EEXIST || conflict == PcapConflict::Skip) break;
+        }
+        if (!renamed) {
+            const bool collision = errno == EEXIST;
+            remove_temporary();
+            if (conflict == PcapConflict::Skip && collision) {
+                if (commit_ack_fd >= 0 && !write_all(commit_ack_fd, "C\n", 2))
+                    return failure("PCAP skip acknowledgement failed");
+                return {true, "Skipped existing PCAP"};
+            }
+            return failure("Could not create unique USB PCAP");
+        }
     }
     if (::fsync(destination.get()) != 0) return failure("PCAP exported but directory sync failed");
     if (commit_ack_fd >= 0 && !write_all(commit_ack_fd, "C\n", 2))
         return failure("PCAP export committed but acknowledgement failed");
     if (std::getenv("MARAUDER_TEST_PCAP_PAUSE_AFTER_COMMIT")) ::usleep(300000);
-    return {true, "Exported to USB Marauder/pcap"};
+    return {true, "Exported " + exported_name + " to USB"};
 }
 
 Result export_pcap_isolated(const UsbMount& mount, const fs::path& source_root,
                             const std::string& name, bool recording_active,
                             const Paths& paths, const std::atomic<bool>* cancel,
-                            unsigned timeout_seconds) {
+                            unsigned timeout_seconds, PcapConflict conflict,
+                            std::atomic<std::uint64_t>* progress) {
     if (recording_active) return failure("Stop recording before exporting");
     if (cancel && cancel->load()) return failure("Export cancelled");
     int output_pipe[2]{};
     if (::pipe(output_pipe) != 0) return failure("Could not create export worker pipe");
+    int progress_pipe[2]{};
+    if (::pipe(progress_pipe) != 0) {
+        ::close(output_pipe[0]); ::close(output_pipe[1]);
+        return failure("Could not create export progress pipe");
+    }
+    ::fcntl(progress_pipe[1], F_SETFL, O_NONBLOCK);
     const pid_t child = ::fork();
     if (child < 0) {
         ::close(output_pipe[0]); ::close(output_pipe[1]);
+        ::close(progress_pipe[0]); ::close(progress_pipe[1]);
         return failure("Could not start PCAP export worker");
     }
     if (child == 0) {
         ::close(output_pipe[0]);
+        ::close(progress_pipe[0]);
         ::dup2(output_pipe[1], STDOUT_FILENO);
         ::close(output_pipe[1]);
+        const auto policy = std::to_string(static_cast<int>(conflict));
+        const auto progress_fd = std::to_string(progress_pipe[1]);
         ::execl("/proc/self/exe", "/proc/self/exe", "--pcap-export-helper",
                 mount.interface.c_str(), mount.mount_path.c_str(), mount.mount_id.c_str(),
                 mount.device_id.c_str(), mount.disk_sequence.c_str(), source_root.c_str(), name.c_str(),
                 paths.mountinfo.c_str(), paths.sys_class_block.c_str(), paths.dev_disk_by_label.c_str(),
-                paths.dev_root.c_str(), static_cast<char*>(nullptr));
+                paths.dev_root.c_str(), policy.c_str(), progress_fd.c_str(), static_cast<char*>(nullptr));
         _exit(127);
     }
     ::close(output_pipe[1]);
+    ::close(progress_pipe[1]);
+    ::fcntl(progress_pipe[0], F_SETFL, O_NONBLOCK);
+    const auto read_progress = [&] {
+        std::uint64_t copied{};
+        while (::read(progress_pipe[0], &copied, sizeof(copied)) == sizeof(copied))
+            if (progress) progress->store(copied);
+    };
     int status{};
     bool finished = false, cancelled = false;
     const unsigned attempts = std::max(1U, std::min(timeout_seconds, 3600U) * 10U);
     for (unsigned attempt = 0; attempt < attempts; ++attempt) {
+        read_progress();
         const auto waited = ::waitpid(child, &status, WNOHANG);
         if (waited == child) { finished = true; break; }
         if (waited < 0 && errno != EINTR) break;
@@ -871,6 +923,8 @@ Result export_pcap_isolated(const UsbMount& mount, const fs::path& source_root,
         ::kill(child, SIGKILL);
         while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
     }
+    read_progress();
+    ::close(progress_pipe[0]);
     std::string message;
     char buffer[256];
     while (true) {
@@ -1335,14 +1389,20 @@ HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_
 }
 
 int portal_helper_main(int argc, char** argv) {
-    if (argc == 13 && std::string(argv[1]) == "--pcap-export-helper") {
+    if (argc == 15 && std::string(argv[1]) == "--pcap-export-helper") {
         UsbMount mount;
         mount.interface = argv[2]; mount.mount_path = argv[3]; mount.mount_id = argv[4];
         mount.device_id = argv[5]; mount.disk_sequence = argv[6];
         Paths paths;
         paths.mountinfo = argv[9]; paths.sys_class_block = argv[10];
         paths.dev_disk_by_label = argv[11]; paths.dev_root = argv[12];
-        const auto result = export_pcap(mount, argv[7], argv[8], false, paths, nullptr, STDOUT_FILENO);
+        const int policy = argv[13][0] - '0';
+        if (argv[13][1] || policy < 0 || policy > 2) return 64;
+        char* end = nullptr;
+        const long progress_fd = std::strtol(argv[14], &end, 10);
+        if (!end || end == argv[14] || *end || progress_fd < 0 || progress_fd > 1024) return 64;
+        const auto result = export_pcap(mount, argv[7], argv[8], false, paths, nullptr, STDOUT_FILENO,
+                                        static_cast<PcapConflict>(policy), static_cast<int>(progress_fd));
         if (!result.ok) write_all(STDOUT_FILENO, "E\n", 2);
         write_all(STDOUT_FILENO, result.message.data(), result.message.size());
         return result.ok ? 0 : 2;

@@ -132,7 +132,8 @@ public:
     std::string selected_pcap_name() const;
     std::string delete_selected_pcap();
     enum class PcapView { Files, Devices };
-    void pcap_show_export_devices();
+    void pcap_show_export_devices(bool all = false);
+    void pcap_cycle_export_conflict();
     void refresh_pcap_devices(bool clear_message = true);
     void move_pcap_device(int direction);
     void pcap_export_activate();
@@ -142,6 +143,16 @@ public:
     const auto& pcap_devices() const { return pcap_devices_; }
     std::size_t pcap_device_cursor() const { return pcap_device_cursor_; }
     bool pcap_exporting() const { return pcap_export_job_.valid(); }
+    bool pcap_export_all() const { return pcap_export_all_; }
+    platform::portal::PcapConflict pcap_export_conflict() const { return pcap_export_conflict_; }
+    std::size_t pcap_export_total() const { return pcap_export_files_.size(); }
+    std::size_t pcap_export_completed() const { return pcap_export_progress_.completed.load(); }
+    std::size_t pcap_export_skipped() const { return pcap_export_progress_.skipped.load(); }
+    std::uint64_t pcap_export_bytes() const {
+        return pcap_export_progress_.bytes.load() + pcap_export_progress_.inflight_bytes.load();
+    }
+    std::uint64_t pcap_export_total_bytes() const;
+    std::string pcap_export_current_name() const;
     bool pcap_mounting() const { return pcap_mount_job_.valid(); }
     bool pcap_discovering() const { return pcap_devices_job_.valid(); }
     bool pcap_storage_busy() const {
@@ -674,7 +685,13 @@ private:
     PcapView pcap_view_{PcapView::Files};
     std::vector<platform::portal::UsbMount> pcap_devices_;
     std::size_t pcap_device_cursor_{};
-    std::string pcap_export_name_;
+    std::vector<platform::pcap::FileInfo> pcap_export_files_;
+    bool pcap_export_all_{};
+    platform::portal::PcapConflict pcap_export_conflict_{platform::portal::PcapConflict::Skip};
+    struct PcapExportProgress {
+        std::atomic<std::size_t> completed{0}, skipped{0};
+        std::atomic<std::uint64_t> bytes{0}, inflight_bytes{0};
+    } pcap_export_progress_;
     std::shared_ptr<std::atomic<bool>> pcap_export_cancel_{std::make_shared<std::atomic<bool>>(false)};
     std::future<std::vector<platform::portal::UsbMount>> pcap_devices_job_;
     std::future<std::pair<platform::portal::Result, platform::portal::UsbMount>> pcap_mount_job_;

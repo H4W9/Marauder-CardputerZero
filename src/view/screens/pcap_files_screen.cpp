@@ -50,6 +50,8 @@ void PcapFilesScreen::build_content(lv_obj_t* content) {
     lv_bar_set_range(upload_bar_, 0, 100);
     batch_label_ = lv_label_create(content);
     lv_obj_set_pos(batch_label_, 9, 81);
+    lv_obj_set_width(batch_label_, 300);
+    lv_label_set_long_mode(batch_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(batch_label_, regular ? regular : LV_FONT_DEFAULT, 0);
     batch_bar_ = lv_bar_create(content);
     lv_obj_set_pos(batch_bar_, 9, 107);
@@ -170,18 +172,49 @@ void PcapFilesScreen::render() {
         const auto cursor = view_model().pcap_device_cursor();
         const bool busy = view_model().pcap_mounting() || view_model().pcap_exporting() ||
                           (view_model().pcap_discovering() && devices.empty());
-        lv_label_set_text(title_, view_model().pcap_exporting() ? "Exporting capture" :
-                                  view_model().pcap_mounting() ? "Mounting USB" : "Export to USB");
-        const auto count = std::to_string(devices.size()) + " drives";
+        lv_label_set_text(title_, view_model().pcap_exporting() ? "Exporting captures" :
+                                  view_model().pcap_mounting() ? "Mounting USB" :
+                                  view_model().pcap_export_all() ? "Export all to USB" : "Export to USB");
+        const auto count = view_model().pcap_exporting() ?
+            std::to_string(view_model().pcap_export_completed()) + "/" +
+                std::to_string(view_model().pcap_export_total()) + " files" :
+            std::to_string(devices.size()) + " drives";
         lv_label_set_text(count_, count.c_str());
         lv_obj_set_style_text_color(title_, colors.text, 0);
         lv_obj_set_style_text_color(count_, colors.error, 0);
-        lv_obj_remove_flag(message_, LV_OBJ_FLAG_HIDDEN);
+        if (view_model().pcap_exporting()) lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(message_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_pos(message_, 9, busy ? 28 : 101);
         lv_obj_set_width(message_, 300);
         lv_label_set_long_mode(message_, busy ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
-        lv_label_set_text(message_, view_model().pcap_message().c_str());
+        const auto policy = view_model().pcap_export_conflict();
+        const std::string choice = policy == platform::portal::PcapConflict::Skip ? "Skip" :
+                                   policy == platform::portal::PcapConflict::Rename ? "Rename" : "Replace";
+        const auto status = busy ? view_model().pcap_message() :
+            "Existing: " + choice + "  |  " + view_model().pcap_message();
+        lv_label_set_text(message_, status.c_str());
         lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
+        for (auto* part : {upload_label_, upload_bar_, batch_label_, batch_bar_}) {
+            if (view_model().pcap_exporting()) lv_obj_remove_flag(part, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(part, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (view_model().pcap_exporting()) {
+            const auto bytes = view_model().pcap_export_bytes();
+            const auto total_bytes = view_model().pcap_export_total_bytes();
+            const auto completed = view_model().pcap_export_completed();
+            const auto total = view_model().pcap_export_total();
+            const auto current = "Copying  " + view_model().screen_capture_name(view_model().pcap_export_current_name());
+            const auto copied = "Copied  " + size_label(bytes) + " / " + size_label(total_bytes);
+            const auto skipped = "  Skipped  " + std::to_string(view_model().pcap_export_skipped());
+            lv_label_set_text(upload_label_, current.c_str());
+            lv_bar_set_value(upload_bar_, total_bytes ? static_cast<int32_t>(100.0L * bytes / total_bytes) : 0, LV_ANIM_OFF);
+            lv_obj_set_style_bg_color(upload_bar_, colors.surface, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(upload_bar_, colors.error, LV_PART_INDICATOR);
+            lv_label_set_text(batch_label_, (copied + skipped).c_str());
+            lv_bar_set_value(batch_bar_, total ? static_cast<int32_t>(completed * 100 / total) : 0, LV_ANIM_OFF);
+            lv_obj_set_style_bg_color(batch_bar_, colors.surface, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(batch_bar_, colors.warning, LV_PART_INDICATOR);
+        }
         constexpr std::size_t visible = 3;
         if (cursor < first_) first_ = cursor;
         if (cursor >= first_ + visible) first_ = cursor + 1 - visible;
@@ -203,9 +236,9 @@ void PcapFilesScreen::render() {
             lv_obj_set_style_text_color(row.name, colors.text, 0);
             lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
         }
-        set_key_guide(view_model().pcap_exporting() ? "Esc Cancel  Destination USB/Marauder/pcap" :
+        set_key_guide(view_model().pcap_exporting() ? "Esc Cancel  USB/Marauder/pcap" :
                       view_model().pcap_mounting() || view_model().pcap_discovering() ? "Please wait" :
-                      "F/X Drives  Enter Export  R Refresh  Esc Back");
+                      "F/X Drive  O Conflict  Enter Export  R Refresh  Esc Back");
         return;
     }
     const auto& files = view_model().pcap_files();
@@ -224,7 +257,7 @@ void PcapFilesScreen::render() {
         const auto& item = files[cursor];
         const auto text = view_model().screen_capture_name(item.name) + "\n\nSize  " + size_label(item.bytes) +
             "\nSaved  " + item.modified + "\nFolder  ~/Documents/Marauder/pcap" +
-            "\nUSB  /Marauder/pcap (same name replaced)";
+            "\nUSB  /Marauder/pcap (choose conflict rule)";
         lv_label_set_text(message_, text.c_str());
     } else if (files.empty()) {
         lv_label_set_text(message_, "No PCAP captures saved yet.\nSelect a monitor adapter and press P to record.");
@@ -250,7 +283,7 @@ void PcapFilesScreen::render() {
         lv_obj_set_style_text_color(row.name, colors.text, 0);
         lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
     }
-    set_key_guide(details ? "E Export  DEL Remove  Esc List  P Capture" :
-                            "F/X Files  Enter Info  E Export  DEL Remove  P Rec");
+    set_key_guide(details ? "E Export  A All  DEL Remove  Esc List" :
+                            "F/X Files  E Export  A All  DEL Remove  P Rec");
 }
 } // namespace screen

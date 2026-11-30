@@ -446,6 +446,26 @@ int main(int argc, char** argv) {
     assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths).ok);
     const auto exported = mount / "Marauder" / "pcap" / "capture.pcap";
     assert(contents(exported) == "pcap-one");
+    const auto isolated_skip = export_pcap_isolated(*writable_drive, captures, "capture.pcap",
+                                                    false, paths, nullptr, 5, PcapConflict::Skip);
+    assert(isolated_skip.ok && isolated_skip.message.rfind("Skipped", 0) == 0);
+    put(captures / "capture.pcap", "pcap-two");
+    const auto skipped = export_pcap(*writable_drive, captures, "capture.pcap", false, paths,
+                                     nullptr, -1, PcapConflict::Skip);
+    assert(skipped.ok && skipped.message.rfind("Skipped", 0) == 0);
+    assert(contents(exported) == "pcap-one");
+    const auto renamed = export_pcap(*writable_drive, captures, "capture.pcap", false, paths,
+                                     nullptr, -1, PcapConflict::Rename);
+    assert(renamed.ok && contents(mount / "Marauder" / "pcap" / "capture_1.pcap") == "pcap-two");
+    assert(contents(exported) == "pcap-one");
+    assert(export_pcap(*writable_drive, captures, "capture.pcap", false, paths,
+                       nullptr, -1, PcapConflict::Rename).ok);
+    assert(contents(mount / "Marauder" / "pcap" / "capture_2.pcap") == "pcap-two");
+    std::atomic<std::uint64_t> copied_bytes{0};
+    const auto isolated_rename = export_pcap_isolated(*writable_drive, captures, "capture.pcap",
+        false, paths, nullptr, 5, PcapConflict::Rename, &copied_bytes);
+    assert(isolated_rename.ok && copied_bytes.load() == 8);
+    assert(contents(mount / "Marauder" / "pcap" / "capture_3.pcap") == "pcap-two");
 
     // A path replacement after the mount was opened cannot redirect writes:
     // all work remains relative to the validated mount dirfd.

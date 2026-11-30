@@ -416,12 +416,14 @@ private:
                     view_model_.pcap_export_activate(); return true;
                 }
                 if (key == 'r' || key == 'R') { view_model_.refresh_pcap_devices(); return true; }
+                if (key == 'o' || key == 'O') { view_model_.pcap_cycle_export_conflict(); return true; }
                 return true;
             }
             if (action == NavigationAction::Previous) { view_model_.move_pcap_file(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_pcap_file(1); return true; }
             if (key == LV_KEY_ENTER) { view_model_.toggle_pcap_details(); return true; }
             if (key == 'e' || key == 'E') { view_model_.pcap_show_export_devices(); return true; }
+            if (key == 'a' || key == 'A') { view_model_.pcap_show_export_devices(true); return true; }
             if (key == LV_KEY_DEL && !view_model_.selected_pcap_name().empty()) {
                 show_confirmation("Delete selected capture?", "Enter  Delete", DialogAction::DeletePcap);
                 return true;
