@@ -79,9 +79,73 @@ int main() {
     assert(observed.client == "22:33:44:55:66:77" && !observed.client_transmitted);
     assert(parse_frame_summary(uplink.data(), uplink.size(), summary));
     assert(summary.sender == observed.bssid && summary.receiver == observed.client);
+
+    auto authentication = [&](bool from_client) {
+        std::vector<uint8_t> frame(uplink.begin(), uplink.begin() + 13);
+        frame.resize(13 + 30, 0);
+        frame[13] = 0xb0;
+        for (int i = 0; i < 6; ++i) {
+            frame[13 + 4 + i] = from_client ? ap[i] : client[i];
+            frame[13 + 10 + i] = from_client ? client[i] : ap[i];
+            frame[13 + 16 + i] = ap[i];
+        }
+        frame[13 + 26] = from_client ? 1 : 2;
+        return frame;
+    };
+    for (const bool from_client : {true, false}) {
+        auto auth = authentication(from_client);
+        assert(parse_monitor_frame(auth.data(), auth.size(), observed));
+        assert(observed.bssid == "10:20:30:40:50:60");
+        assert(observed.client == "22:33:44:55:66:77");
+        assert(observed.client_transmitted == from_client);
+    }
+    auto failed_auth = authentication(false);
+    failed_auth[13 + 28] = 13;
+    assert(parse_monitor_frame(failed_auth.data(), failed_auth.size(), observed));
+    auto client_failure = authentication(true);
+    client_failure[13 + 28] = 13;
+    assert(!parse_monitor_frame(client_failure.data(), client_failure.size(), observed));
+    auto reversed_client_sequence = authentication(true);
+    reversed_client_sequence[13 + 26] = 2;
+    assert(!parse_monitor_frame(reversed_client_sequence.data(), reversed_client_sequence.size(), observed));
+    auto reversed_ap_sequence = authentication(false);
+    reversed_ap_sequence[13 + 26] = 1;
+    assert(!parse_monitor_frame(reversed_ap_sequence.data(), reversed_ap_sequence.size(), observed));
+    auto short_auth = authentication(true);
+    short_auth.pop_back();
+    assert(!parse_monitor_frame(short_auth.data(), short_auth.size(), observed));
+    auto foreign_auth = authentication(true);
+    foreign_auth[13 + 16] = 0x42;
+    assert(!parse_monitor_frame(foreign_auth.data(), foreign_auth.size(), observed));
+    auto broadcast_auth = authentication(true);
+    for (int i = 0; i < 6; ++i) broadcast_auth[13 + 4 + i] = 0xff;
+    assert(!parse_monitor_frame(broadcast_auth.data(), broadcast_auth.size(), observed));
+    auto invalid_version = authentication(true);
+    invalid_version[13] |= 1;
+    assert(!parse_monitor_frame(invalid_version.data(), invalid_version.size(), observed));
+    auto invalid_ds = authentication(true);
+    invalid_ds[14] |= 1;
+    assert(!parse_monitor_frame(invalid_ds.data(), invalid_ds.size(), observed));
+    for (uint8_t algorithm = 1; algorithm <= 7; ++algorithm) {
+        auto invalid_algorithm = authentication(true);
+        invalid_algorithm[13 + 24] = algorithm;
+        assert(!parse_monitor_frame(invalid_algorithm.data(), invalid_algorithm.size(), observed));
+    }
+    for (const uint8_t sequence : {0, 3, 4}) {
+        auto invalid_sequence = authentication(true);
+        invalid_sequence[13 + 26] = sequence;
+        assert(!parse_monitor_frame(invalid_sequence.data(), invalid_sequence.size(), observed));
+    }
+    auto trailing_auth_body = authentication(true);
+    trailing_auth_body.push_back(0);
+    assert(!parse_monitor_frame(trailing_auth_body.data(), trailing_auth_body.size(), observed));
+    auto association = authentication(true);
+    association[13] = 0x00;
+    assert(!parse_monitor_frame(association.data(), association.size(), observed));
+
     uplink[13] = 0xD4; uplink[14] = 0; uplink.resize(13 + 10);
     assert(parse_frame_summary(uplink.data(), uplink.size(), summary));
-    assert(summary.type == "ACK" && summary.sender.empty() && summary.receiver == observed.client);
+    assert(summary.type == "ACK" && summary.sender.empty() && summary.receiver == "22:33:44:55:66:77");
     assert(summary.kind == FrameKind::Control);
     auto sae = beacon;
     sae[2] = 13;

@@ -250,6 +250,7 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
     const auto* frame = bytes + header;
     const auto length = size - header;
     const unsigned control = le16(frame);
+    if ((control & 3) != 0) return false;
     const unsigned type = (control >> 2) & 3;
     const unsigned subtype = (control >> 4) & 15;
     const bool to_ds = (control & 0x0100) != 0;
@@ -289,6 +290,29 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
         if (primary == 14) out.advertised_frequency_mhz = 2484;
         else if (primary >= 1 && primary <= 13) out.advertised_frequency_mhz = 2407 + 5 * primary;
         else if (primary >= 30 && primary <= 177) out.advertised_frequency_mhz = 5000 + 5 * primary;
+    } else if (type == 0 && subtype == 11) {
+        if (length != 30 || (control & 0x0300) != 0) return false;
+        const unsigned algorithm = le16(frame + 24);
+        const unsigned sequence = le16(frame + 26);
+        const unsigned status = le16(frame + 28);
+        // Open System authentication has no algorithm-specific variable body.
+        // Other algorithms require deeper validation before they can safely
+        // contribute a target to the durable station inventory.
+        if (algorithm != 0 || (sequence != 1 && sequence != 2)) return false;
+        bssid = frame + 16;
+        const auto* receiver = frame + 4;
+        const auto* sender = frame + 10;
+        if (!individual(bssid)) return false;
+        if (std::equal(bssid, bssid + 6, sender)) {
+            if (!individual(receiver)) return false;
+            client = receiver;
+            out.client_transmitted = false;
+        } else if (std::equal(bssid, bssid + 6, receiver)) {
+            if (!individual(sender)) return false;
+            client = sender;
+            out.client_transmitted = true;
+        } else return false;
+        if (out.client_transmitted ? (sequence != 1 || status != 0) : sequence != 2) return false;
     } else if (type == 2) {
         if (to_ds == from_ds) return false;
         bssid = to_ds ? frame + 4 : frame + 10;
