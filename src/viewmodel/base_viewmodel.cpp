@@ -162,6 +162,10 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    pcap_export_cancel_->store(true);
+    if (pcap_devices_job_.valid()) pcap_devices_job_.wait();
+    if (pcap_mount_job_.valid()) pcap_mount_job_.wait();
+    if (pcap_export_job_.valid()) pcap_export_job_.wait();
     if (map_job_.valid()) { map_progress_.cancel = true; map_job_.wait(); }
     if (wardrive_upload_job_.valid()) wardrive_upload_job_.wait();
     portal_import_cancel_ = true;
@@ -1101,6 +1105,7 @@ void BaseViewModel::show_pcap_files_page() {
     stop_wifi_capture();
     refresh_pcap_files();
     pcap_details_ = false;
+    pcap_view_ = PcapView::Files;
     model_.set_current_page(model::AppPage::PcapFiles);
     publish_navigation();
 }
@@ -1140,6 +1145,82 @@ std::string BaseViewModel::delete_selected_pcap() {
     pcap_message_ = "Capture deleted";
     refresh_pcap_files();
     return pcap_message_;
+}
+
+void BaseViewModel::pcap_show_export_devices() {
+    pcap_export_name_ = selected_pcap_name();
+    if (pcap_export_name_.empty()) { pcap_message_ = "No capture selected"; return; }
+    pcap_view_ = PcapView::Devices;
+    pcap_details_ = false;
+    pcap_device_cursor_ = 0;
+    pcap_export_result_visible_ = pcap_capture_.active();
+    pcap_message_ = pcap_capture_.active() ? "Stop recording before exporting" : "Refreshing USB storage...";
+    refresh_pcap_devices(!pcap_export_result_visible_);
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::refresh_pcap_devices(bool clear_message) {
+    if (pcap_devices_job_.valid() || pcap_mount_job_.valid() || pcap_export_job_.valid()) return;
+    if (clear_message) {
+        pcap_export_result_visible_ = false;
+        pcap_message_ = "Refreshing USB storage...";
+    }
+    pcap_devices_job_ = std::async(std::launch::async, [] { return platform::portal::usb_devices(); });
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::move_pcap_device(int direction) {
+    if (pcap_view_ != PcapView::Devices || pcap_devices_job_.valid() ||
+        pcap_mount_job_.valid() || pcap_export_job_.valid()) return;
+    if (direction < 0 && pcap_device_cursor_) --pcap_device_cursor_;
+    if (direction > 0 && pcap_device_cursor_ + 1 < pcap_devices_.size()) ++pcap_device_cursor_;
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::pcap_export_activate() {
+    if (pcap_view_ != PcapView::Devices || pcap_devices_job_.valid() ||
+        pcap_mount_job_.valid() || pcap_export_job_.valid()) return;
+    if (pcap_capture_.active()) { pcap_message_ = "Stop recording before exporting"; pcap_export_result_visible_ = true; return; }
+    if (pcap_device_cursor_ >= pcap_devices_.size()) { pcap_message_ = "No USB storage selected"; pcap_export_result_visible_ = true; return; }
+    const auto device = pcap_devices_[pcap_device_cursor_];
+    if (device.mount_path.empty()) {
+        pcap_message_ = "Mounting USB storage...";
+        pcap_mount_job_ = std::async(std::launch::async, [device]() mutable {
+            auto result = platform::portal::mount_usb(device);
+            return std::make_pair(std::move(result), std::move(device));
+        });
+    } else if (device.read_only) {
+        pcap_message_ = "USB storage is read-only";
+        pcap_export_result_visible_ = true;
+    } else {
+        pcap_export_result_visible_ = false;
+        pcap_export_cancel_->store(false);
+        pcap_message_ = "Exporting to USB Marauder/pcap...";
+        const auto name = pcap_export_name_;
+        const auto cancel = pcap_export_cancel_;
+        const bool recording = pcap_capture_.active();
+        pcap_export_job_ = std::async(std::launch::async, [device, name, cancel, recording] {
+            return platform::portal::export_pcap_isolated(device, platform::pcap::directory(), name,
+                                                          recording, {}, cancel.get());
+        });
+    }
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::pcap_export_back() {
+    if (pcap_export_job_.valid()) { pcap_cancel_export(); return; }
+    if (pcap_mount_job_.valid() || pcap_devices_job_.valid()) return;
+    pcap_view_ = PcapView::Files;
+    pcap_message_.clear();
+    pcap_export_result_visible_ = false;
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::pcap_cancel_export() {
+    if (!pcap_export_job_.valid()) return;
+    pcap_export_cancel_->store(true);
+    pcap_message_ = "Cancelling export...";
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
 
 void BaseViewModel::show_portal_files_page() {
@@ -1635,6 +1716,7 @@ void BaseViewModel::check_credentials(const std::string& service) {
 }
 
 std::string BaseViewModel::toggle_pcap_capture() {
+    if (pcap_storage_busy()) return "Wait for PCAP USB operation to finish";
     if (pcap_capture_.active()) {
         const auto path = pcap_capture_.stop();
         pcap_status_.set("P");
@@ -1647,6 +1729,7 @@ std::string BaseViewModel::toggle_pcap_capture() {
 }
 
 std::string BaseViewModel::start_pcap_capture(platform::pcap::Filter filter) {
+    if (pcap_storage_busy()) return "Wait for PCAP USB operation to finish";
     const auto warning = collection_warning(model::RadioRequirement::Monitor);
     if (!warning.empty()) return warning;
     if (monitor_job_.valid()) return "Radio mode is changing";
@@ -3032,6 +3115,49 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                    lv_tick_elaps(self->wardrive_progress_tick_) >= 250) {
             self->wardrive_progress_tick_ = lv_tick_get();
             self->wardrive_files_generation_.set(self->wardrive_files_generation_.value() + 1);
+        }
+        if (self->pcap_devices_job_.valid() &&
+            self->pcap_devices_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto selected = self->pcap_device_cursor_ < self->pcap_devices_.size() ?
+                self->pcap_devices_[self->pcap_device_cursor_].interface : std::string{};
+            self->pcap_devices_ = self->pcap_devices_job_.get();
+            const auto found = std::find_if(self->pcap_devices_.begin(), self->pcap_devices_.end(),
+                [&](const auto& item) { return item.interface == selected; });
+            self->pcap_device_cursor_ = found == self->pcap_devices_.end() ?
+                std::min(self->pcap_device_cursor_, self->pcap_devices_.empty() ? std::size_t{0} : self->pcap_devices_.size() - 1) :
+                static_cast<std::size_t>(std::distance(self->pcap_devices_.begin(), found));
+            if (!self->pcap_export_result_visible_)
+                self->pcap_message_ = self->pcap_devices_.empty() ? "Insert a USB storage device" :
+                                      "Select USB storage for Marauder/pcap";
+            self->pcap_device_refresh_tick_ = lv_tick_get();
+            self->pcap_files_generation_.set(self->pcap_files_generation_.value() + 1);
+        }
+        if (self->pcap_mount_job_.valid() &&
+            self->pcap_mount_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto mounted = self->pcap_mount_job_.get();
+            self->pcap_message_ = mounted.first.message;
+            if (mounted.first.ok && self->pcap_device_cursor_ < self->pcap_devices_.size()) {
+                self->pcap_devices_[self->pcap_device_cursor_] = std::move(mounted.second);
+                self->pcap_export_activate();
+            } else {
+                self->pcap_export_result_visible_ = true;
+                self->pcap_files_generation_.set(self->pcap_files_generation_.value() + 1);
+            }
+        }
+        if (self->pcap_export_job_.valid() &&
+            self->pcap_export_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto result = self->pcap_export_job_.get();
+            self->pcap_message_ = result.message;
+            self->pcap_export_result_visible_ = true;
+            self->pcap_export_cancel_->store(false);
+            self->pcap_device_refresh_tick_ = lv_tick_get();
+            self->pcap_files_generation_.set(self->pcap_files_generation_.value() + 1);
+        } else if (self->pcap_export_job_.valid() && self->model_.current_page() == model::AppPage::PcapFiles) {
+            self->pcap_files_generation_.set(self->pcap_files_generation_.value() + 1);
+        } else if (self->pcap_view_ == PcapView::Devices && self->model_.current_page() == model::AppPage::PcapFiles &&
+                   !self->pcap_devices_job_.valid() && !self->pcap_mount_job_.valid() &&
+                   lv_tick_elaps(self->pcap_device_refresh_tick_) >= 1000) {
+            self->refresh_pcap_devices(false);
         }
         if (self->portal_mount_job_.valid() &&
             self->portal_mount_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

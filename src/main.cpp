@@ -10,7 +10,8 @@
 #include <string>
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::string(argv[1]).rfind("--portal-", 0) == 0)
+    if (argc > 1 && (std::string(argv[1]).rfind("--portal-", 0) == 0 ||
+                     std::string(argv[1]) == "--pcap-export-helper"))
         return platform::portal::portal_helper_main(argc, argv);
     app::Application application;
     return application.run();

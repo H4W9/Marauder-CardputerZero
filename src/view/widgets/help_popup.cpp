@@ -97,9 +97,9 @@ constexpr std::array<HelpRow, 5> kDiagnosticsRows = {{
 constexpr std::array<HelpRow, 5> kPcapRows = {{
     {"F / X", "Browse captures"},
     {"ENTER", "File information"},
+    {"E", "Export to USB Marauder/pcap"},
     {"DEL", "Remove selected capture"},
     {"P", "Start / stop PCAP"},
-    {"ESC", "Back to Device"},
 }};
 constexpr std::array<HelpRow, 5> kPortalRows = {{
     {"F / X", "Browse drives or HTML files"},
