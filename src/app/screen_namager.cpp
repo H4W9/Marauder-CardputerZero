@@ -10,6 +10,7 @@
 #include "adapters_screen.h"
 #include "radio_setup_screen.h"
 #include "diagnostics_screen.h"
+#include "activity_screen.h"
 #include "wifi_scan_screen.h"
 #include "traffic_screen.h"
 #include "pcap_files_screen.h"
@@ -107,6 +108,11 @@ void ScreenManager::flush_requested_page() {
     }
 
     switch (requested_page_) {
+        case model::AppPage::Activity:
+            load_screen(std::make_unique<screen::ActivityScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
         case model::AppPage::CredentialImport:
             load_screen(std::make_unique<screen::CredentialImportScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;

@@ -137,6 +137,10 @@ void TitleBar::build() {
         lv_label_set_text_fmt(label, "GPS %s", state.c_str());
         lv_obj_set_style_text_color(label, ink, 0);
     }, nullptr);
+    activity_label_ = lv_label_create(status);
+    configure_label(activity_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, 30);
+    lv_obj_set_style_radius(activity_label_, 3, 0);
+    lv_obj_set_style_bg_opa(activity_label_, LV_OPA_20, 0);
     pcap_label_ = lv_label_create(status);
     configure_label(pcap_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, 48);
     lv_obj_set_style_bg_opa(pcap_label_, LV_OPA_20, 0);
@@ -164,6 +168,7 @@ void TitleBar::build() {
     configure_label(time_label_, view_model_.dark_mode_subject(), status_font, 42);
 
     refresh_time();
+    refresh_activity();
     reactive::observe_obj(core_obj_, view_model_.battery_display_subject(), [](lv_observer_t* observer, lv_subject_t*) {
         static_cast<TitleBar*>(lv_observer_get_user_data(observer))->refresh_device_status();
     }, this);
@@ -181,6 +186,18 @@ void TitleBar::refresh_time() {
     std::array<char, 6> text{};
     std::strftime(text.data(), text.size(), "%H:%M", &local_time);
     lv_label_set_text(time_label_, text.data());
+}
+
+void TitleBar::refresh_activity() {
+    const auto count = view_model_.activity_count();
+    set_visible(activity_label_, count != 0);
+    if (!count) return;
+    const char* label = count > 1 ? "2+" : view_model_.wardrive_uploading() ? "UP" :
+                        view_model_.export_activity_running() ? "USB" : "MAP";
+    lv_label_set_text(activity_label_, label);
+    const auto ink = view::palette(view_model_.is_dark_mode()).warning;
+    lv_obj_set_style_text_color(activity_label_, ink, 0);
+    lv_obj_set_style_bg_color(activity_label_, ink, 0);
 }
 
 void TitleBar::refresh_device_status() {
@@ -215,6 +232,7 @@ void TitleBar::refresh_timer_cb(lv_timer_t* timer) {
         return;
     }
     title_bar->refresh_time();
+    title_bar->refresh_activity();
     if (++title_bar->refresh_tick_ >= kDeviceRefreshTicks) {
         title_bar->refresh_tick_ = 0;
         title_bar->refresh_device_status();

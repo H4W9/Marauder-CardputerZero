@@ -168,6 +168,11 @@ public:
     std::string upload_pending_wardrive();
     std::size_t pending_wardrive_count() const;
     bool wardrive_uploading() const { return wardrive_upload_job_.valid(); }
+    bool export_activity_running() const { return pcap_mount_job_.valid() || pcap_export_job_.valid(); }
+    unsigned activity_count() const { return unsigned(wardrive_uploading()) + unsigned(export_activity_running()) + unsigned(map_installing()); }
+    const std::string& last_upload_result() const { return last_upload_result_; }
+    const std::string& last_export_result() const { return last_export_result_; }
+    const std::string& last_map_result() const { return last_map_result_; }
     std::size_t wardrive_upload_current() const { return wardrive_upload_index_.load(); }
     std::size_t wardrive_upload_total() const { return wardrive_upload_tasks_.size(); }
     unsigned wardrive_upload_percent() const;
@@ -627,6 +632,7 @@ private:
     platform::maps::Progress map_progress_;
     reactive::IntSubject map_generation_{0};
     std::string map_message_;
+    std::string last_upload_result_, last_export_result_, last_map_result_;
     bool map_deleting_{false};
     unsigned map_storage_revision_{};
     uint32_t map_progress_tick_{};
