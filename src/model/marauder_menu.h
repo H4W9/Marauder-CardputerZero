@@ -53,6 +53,7 @@ enum class MarauderMenuAction {
     OpenPineapple,
     OpenTraffic,
     OpenPcapFiles,
+    OpenReconSessions,
     OpenWardriveFiles,
     OpenPortalFiles,
     OpenMapPacks,

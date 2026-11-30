@@ -175,6 +175,14 @@ private:
             if (!long_pressed) view_model_.bluetooth_search_key(key);
             return true;
         }
+        if (!long_pressed && (key == 'v' || key == 'V') &&
+            (view_model_.current_page() == model::AppPage::WifiScan ||
+             view_model_.current_page() == model::AppPage::BluetoothCapture)) {
+            const auto result = view_model_.save_recon_session();
+            toast_->show(result, result == "Recon session saved" ?
+                view::widgets::ToastTone::Success : view::widgets::ToastTone::Warning, 3200);
+            return true;
+        }
         if (!long_pressed && (key == 's' || key == 'S')) {
             if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_view() == 0) {
                 view_model_.wifi_begin_search(); return true;
@@ -277,6 +285,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::ReconSessions) {
+                view_model_.recon_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::CredentialImport) {
                 if (!view_model_.credential_import_busy()) view_model_.credential_import_back();
                 return true;
@@ -371,6 +383,23 @@ private:
             if (action == NavigationAction::Previous) { view_model_.bluetooth_move(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.bluetooth_move(1); return true; }
             if (key == LV_KEY_ENTER) { view_model_.bluetooth_select(); return true; }
+        }
+
+        if (view_model_.current_page() == model::AppPage::ReconSessions) {
+            if (view_model_.recon_busy()) return true;
+            if (action == NavigationAction::Previous) { view_model_.recon_move(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.recon_move(1); return true; }
+            if (key == LV_KEY_ENTER) { view_model_.recon_activate(); return true; }
+            if ((key == 'i' || key == 'I') &&
+                view_model_.recon_view() == viewmodel::BaseViewModel::ReconView::Sessions) {
+                view_model_.recon_import_from_usb(); return true;
+            }
+            if ((key == 'r' || key == 'R') &&
+                view_model_.recon_view() == viewmodel::BaseViewModel::ReconView::Sessions) {
+                view_model_.show_recon_sessions_page(); return true;
+            }
+            if (action == NavigationAction::Back) { view_model_.recon_back(); return true; }
+            return true;
         }
 
         if (view_model_.current_page() == model::AppPage::PcapFiles) {

@@ -31,6 +31,7 @@
 #include "wardrive_files.h"
 #include "map_packs.h"
 #include "portal_storage.h"
+#include "recon_session.h"
 
 #include <algorithm>
 #include <atomic>
@@ -96,6 +97,30 @@ public:
         return pcap_capture_.active() && filter.scope == scope && filter.mac == mac;
     }
     void show_pcap_files_page();
+    enum class ReconView { Sessions, Categories, Items, Information, Drives, UsbFiles };
+    void show_recon_sessions_page();
+    std::string save_recon_session();
+    void recon_import_from_usb();
+    void recon_move(int direction);
+    void recon_activate();
+    void recon_back();
+    bool recon_busy() const { return recon_job_.valid(); }
+    int recon_import_phase() const { return recon_progress_->phase; }
+    unsigned recon_import_percent() const {
+        const auto total = recon_progress_->total.load();
+        return total ? static_cast<unsigned>(std::min<std::uint64_t>(100,
+            recon_progress_->done.load() * 100 / total)) : 0;
+    }
+    ReconView recon_view() const { return recon_view_; }
+    lv_subject_t* recon_subject() { return recon_generation_.native(); }
+    const auto& recon_files() const { return recon_files_; }
+    const auto& recon_session() const { return recon_session_; }
+    const auto& recon_usb_devices() const { return recon_usb_devices_; }
+    const auto& recon_usb_files() const { return recon_usb_files_; }
+    const auto& recon_message() const { return recon_message_; }
+    std::size_t recon_cursor() const { return recon_cursor_; }
+    std::size_t recon_category() const { return recon_category_; }
+    std::size_t recon_item_cursor() const { return recon_item_cursor_; }
     void refresh_pcap_files();
     void move_pcap_file(int direction);
     void toggle_pcap_details();
@@ -621,6 +646,26 @@ private:
     reactive::BoolSubject quit_requested_subject_;
     reactive::StringSubject<12> pcap_status_{"P"};
     reactive::IntSubject pcap_files_generation_{0};
+    reactive::IntSubject recon_generation_{0};
+    ReconView recon_view_{ReconView::Sessions};
+    std::vector<platform::recon::File> recon_files_;
+    platform::recon::Session recon_session_;
+    std::vector<platform::portal::UsbMount> recon_usb_devices_;
+    std::vector<platform::recon::ExternalFile> recon_usb_files_;
+    std::size_t recon_cursor_{}, recon_category_{}, recon_item_cursor_{}, recon_usb_cursor_{};
+    std::string recon_message_;
+    enum class ReconJobKind { None, Devices, Mount, Import };
+    struct ReconJobResult {
+        bool ok{};
+        std::string message;
+        std::vector<platform::portal::UsbMount> devices;
+        std::vector<platform::recon::ExternalFile> files;
+        platform::recon::Session session;
+    };
+    ReconJobKind recon_job_kind_{ReconJobKind::None};
+    std::future<ReconJobResult> recon_job_;
+    std::shared_ptr<platform::recon::ImportProgress> recon_progress_{
+        std::make_shared<platform::recon::ImportProgress>()};
     platform::pcap::Capture pcap_capture_;
     std::vector<platform::pcap::FileInfo> pcap_files_;
     std::size_t pcap_cursor_{};

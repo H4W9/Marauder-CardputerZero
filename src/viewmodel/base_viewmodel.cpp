@@ -12,6 +12,7 @@
 #include "wardrive_plan.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <chrono>
+#include <ctime>
 #include <fstream>
 #include <cstdio>
 
@@ -169,6 +170,8 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    recon_progress_->cancel = true;
+    if (recon_job_.valid()) recon_job_.wait();
     pcap_export_cancel_->store(true);
     if (pcap_devices_job_.valid()) pcap_devices_job_.wait();
     if (pcap_mount_job_.valid()) pcap_mount_job_.wait();
@@ -1218,6 +1221,175 @@ void BaseViewModel::begin_remote_fox_hunt() {
     fox_ui_tick_ = lv_tick_get();
     if (wifi_target) advance_wifi_channel();
 }
+void BaseViewModel::show_recon_sessions_page() {
+    stop_wifi_capture();
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    recon_files_ = platform::recon::list();
+    recon_cursor_ = 0;
+    recon_view_ = ReconView::Sessions;
+    recon_message_ = recon_files_.empty() ? "No saved sessions. Press V during discovery or I for USB PCAP." :
+                                              "Recorded lists are offline evidence";
+    model_.set_current_page(model::AppPage::ReconSessions);
+    publish_navigation();
+    recon_generation_.set(recon_generation_.value() + 1);
+}
+std::string BaseViewModel::save_recon_session() {
+    platform::recon::Session session;
+    session.created = static_cast<std::int64_t>(std::time(nullptr));
+    session.source = model_.current_page() == model::AppPage::BluetoothCapture ? "Bluetooth" : "Wi-Fi";
+    session.adapter = session.source == "Bluetooth" ? bluetooth_adapter_name_ : wifi_scan_interface_;
+    if (session.source == "Bluetooth") {
+        for (const auto& record : bluetooth_devices_)
+            session.bluetooth.push_back({record.observation.address, record.observation.name,
+                record.observation.address_type, record.classification.type,
+                record.classification.vendor, record.observation.rssi, record.sightings});
+    } else {
+        session.access_points = wifi_networks_;
+        session.stations = stations_;
+        session.probes = probe_requests_;
+        std::set<int> channels;
+        for (const auto& ap : session.access_points) if (ap.channel > 0) channels.insert(ap.channel);
+        for (const auto& sta : session.stations) {
+            const int channel = platform::wireless::channel_number(sta.frequency_mhz);
+            if (channel > 0) channels.insert(channel);
+        }
+        session.channels.assign(channels.begin(), channels.end());
+        if (pcap_capture_.active()) session.evidence_file =
+            std::filesystem::path(pcap_capture_.path()).filename().string();
+    }
+    std::string name, error;
+    if (!platform::recon::save(session, name, error)) return error;
+    return "Recon session saved";
+}
+void BaseViewModel::recon_import_from_usb() {
+    if (recon_job_.valid()) return;
+    recon_view_ = ReconView::Drives;
+    recon_cursor_ = 0;
+    recon_message_ = "Finding USB storage...";
+    recon_job_kind_ = ReconJobKind::Devices;
+    try {
+        recon_job_ = std::async(std::launch::async, [] {
+            ReconJobResult result;
+            result.devices = platform::portal::usb_devices();
+            result.ok = true;
+            result.message = result.devices.empty() ? "Insert a USB drive" : "Choose a USB drive";
+            return result;
+        });
+    } catch (const std::system_error&) { recon_message_ = "USB discovery unavailable"; }
+    recon_generation_.set(recon_generation_.value() + 1);
+}
+void BaseViewModel::recon_move(int direction) {
+    if (recon_job_.valid() || !direction) return;
+    std::size_t count = 0;
+    switch (recon_view_) {
+        case ReconView::Sessions: count = recon_files_.size(); break;
+        case ReconView::Categories: count = 4; break;
+        case ReconView::Items:
+            count = recon_category_ == 0 ? recon_session_.access_points.size() :
+                    recon_category_ == 1 ? recon_session_.stations.size() :
+                    recon_category_ == 2 ? recon_session_.probes.size() :
+                                           recon_session_.bluetooth.size(); break;
+        case ReconView::Information: return;
+        case ReconView::Drives: count = recon_usb_devices_.size(); break;
+        case ReconView::UsbFiles: count = recon_usb_files_.size(); break;
+    }
+    if (count) recon_cursor_ = (recon_cursor_ + count + (direction < 0 ? count - 1 : 1)) % count;
+    recon_generation_.set(recon_generation_.value() + 1);
+}
+void BaseViewModel::recon_activate() {
+    if (recon_job_.valid()) return;
+    if (recon_view_ == ReconView::Sessions && recon_cursor_ < recon_files_.size()) {
+        std::string error;
+        if (!platform::recon::load(recon_files_[recon_cursor_].name, recon_session_, error))
+            recon_message_ = error;
+        else { recon_view_ = ReconView::Categories; recon_cursor_ = 0; recon_message_.clear(); }
+    } else if (recon_view_ == ReconView::Categories) {
+        recon_category_ = recon_cursor_;
+        recon_cursor_ = 0;
+        recon_view_ = ReconView::Items;
+    } else if (recon_view_ == ReconView::Items) {
+        const auto count = recon_category_ == 0 ? recon_session_.access_points.size() :
+                           recon_category_ == 1 ? recon_session_.stations.size() :
+                           recon_category_ == 2 ? recon_session_.probes.size() : recon_session_.bluetooth.size();
+        if (recon_cursor_ >= count) return;
+        recon_item_cursor_ = recon_cursor_;
+        recon_view_ = ReconView::Information;
+    } else if (recon_view_ == ReconView::Drives && recon_cursor_ < recon_usb_devices_.size()) {
+        recon_usb_cursor_ = recon_cursor_;
+        auto selected = recon_usb_devices_[recon_cursor_];
+        recon_job_kind_ = ReconJobKind::Mount;
+        recon_message_ = "Opening USB drive...";
+        try {
+            recon_job_ = std::async(std::launch::async, [selected] {
+                ReconJobResult result;
+                auto devices = platform::portal::usb_devices();
+                auto found = std::find_if(devices.begin(), devices.end(), [&](const auto& item) {
+                    return item.interface == selected.interface && item.device_id == selected.device_id &&
+                           item.disk_sequence == selected.disk_sequence;
+                });
+                if (found == devices.end()) { result.message = "USB drive changed or removed"; return result; }
+                auto device = *found;
+                const auto mounted = platform::portal::mount_usb(device);
+                result.ok = mounted.ok;
+                result.message = mounted.message;
+                if (result.ok) {
+                    result.devices.push_back(device);
+                    result.files = platform::recon::list_pcap(device.mount_path);
+                    result.message = result.files.empty() ? "No .pcap files in USB root or Marauder/pcap" :
+                                                          "Choose a PCAP to import";
+                }
+                return result;
+            });
+        } catch (const std::system_error&) { recon_message_ = "USB mount worker unavailable"; }
+    } else if (recon_view_ == ReconView::UsbFiles && recon_cursor_ < recon_usb_files_.size() &&
+               recon_usb_cursor_ < recon_usb_devices_.size()) {
+        const auto selected = recon_usb_devices_[recon_usb_cursor_];
+        const auto filename = recon_usb_files_[recon_cursor_].relative_path;
+        const auto reserve = model_.reserve_mib();
+        recon_progress_ = std::make_shared<platform::recon::ImportProgress>();
+        auto progress = recon_progress_;
+        recon_job_kind_ = ReconJobKind::Import;
+        recon_message_ = "Copying and reading PCAP...";
+        try {
+            recon_job_ = std::async(std::launch::async, [selected, filename, reserve, progress] {
+                ReconJobResult result;
+                const auto mounts = platform::portal::usb_mounts();
+                const auto found = std::find_if(mounts.begin(), mounts.end(), [&](const auto& item) {
+                    return item.interface == selected.interface && item.mount_id == selected.mount_id &&
+                           item.mount_path == selected.mount_path;
+                });
+                if (found == mounts.end()) { result.message = "USB drive changed or removed"; return result; }
+                result.ok = platform::recon::import_pcap(found->mount_path, filename, reserve,
+                                                         result.session, result.message, progress.get());
+                if (result.ok) result.message = "Imported PCAP and built device lists";
+                return result;
+            });
+        } catch (const std::system_error&) { recon_message_ = "PCAP import worker unavailable"; }
+    }
+    recon_generation_.set(recon_generation_.value() + 1);
+}
+void BaseViewModel::recon_back() {
+    if (recon_job_.valid()) {
+        if (recon_job_kind_ == ReconJobKind::Import) {
+            recon_progress_->cancel = true;
+            recon_message_ = "Canceling import...";
+            recon_generation_.set(recon_generation_.value() + 1);
+        }
+        return;
+    }
+    if (recon_view_ == ReconView::Information) {
+        recon_view_ = ReconView::Items; recon_cursor_ = recon_item_cursor_;
+    } else if (recon_view_ == ReconView::Items) {
+        recon_view_ = ReconView::Categories; recon_cursor_ = recon_category_;
+    } else if (recon_view_ == ReconView::Categories || recon_view_ == ReconView::Drives) {
+        recon_view_ = ReconView::Sessions; recon_cursor_ = 0;
+    } else if (recon_view_ == ReconView::UsbFiles) {
+        recon_view_ = ReconView::Drives; recon_cursor_ = recon_usb_cursor_;
+    } else { show_dashboard_page(); return; }
+    recon_generation_.set(recon_generation_.value() + 1);
+}
+
 void BaseViewModel::show_pcap_files_page() {
     stop_wifi_capture();
     refresh_pcap_files();
@@ -2034,6 +2206,9 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case model::MarauderMenuAction::OpenProbeRequests:
             show_probe_requests_page();
+            break;
+        case model::MarauderMenuAction::OpenReconSessions:
+            show_recon_sessions_page();
             break;
         case model::MarauderMenuAction::OpenDeauth:
             show_deauth_page();
@@ -3324,6 +3499,30 @@ void BaseViewModel::request_quit() { quit_requested_subject_.set(true); }
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->recon_job_.valid() &&
+            self->recon_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto result = self->recon_job_.get();
+            self->recon_message_ = result.message;
+            if (result.ok && self->recon_job_kind_ == ReconJobKind::Devices) {
+                self->recon_usb_devices_ = std::move(result.devices);
+            } else if (result.ok && self->recon_job_kind_ == ReconJobKind::Mount &&
+                       self->recon_usb_cursor_ < self->recon_usb_devices_.size() && !result.devices.empty()) {
+                self->recon_usb_devices_[self->recon_usb_cursor_] = std::move(result.devices.front());
+                self->recon_usb_files_ = std::move(result.files);
+                self->recon_view_ = ReconView::UsbFiles;
+                self->recon_cursor_ = 0;
+            } else if (result.ok && self->recon_job_kind_ == ReconJobKind::Import) {
+                self->recon_session_ = std::move(result.session);
+                self->recon_files_ = platform::recon::list();
+                self->recon_view_ = ReconView::Categories;
+                self->recon_cursor_ = 0;
+            }
+            self->recon_job_kind_ = ReconJobKind::None;
+            self->recon_generation_.set(self->recon_generation_.value() + 1);
+        } else if (self->recon_job_.valid() && self->recon_job_kind_ == ReconJobKind::Import &&
+                   self->model_.current_page() == model::AppPage::ReconSessions) {
+            self->recon_generation_.set(self->recon_generation_.value() + 1);
+        }
         if (self->wardrive_upload_job_.valid() &&
             self->wardrive_upload_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             self->wardrive_message_ = self->wardrive_upload_job_.get();
