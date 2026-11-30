@@ -136,9 +136,21 @@ int main() {
         invalid_sequence[13 + 26] = sequence;
         assert(!parse_monitor_frame(invalid_sequence.data(), invalid_sequence.size(), observed));
     }
-    auto trailing_auth_body = authentication(true);
-    trailing_auth_body.push_back(0);
-    assert(!parse_monitor_frame(trailing_auth_body.data(), trailing_auth_body.size(), observed));
+    auto optional_auth_ie = authentication(true);
+    optional_auth_ie.insert(optional_auth_ie.end(), {221, 6, 1, 2, 3, 4, 5, 6});
+    assert(parse_monitor_frame(optional_auth_ie.data(), optional_auth_ie.size(), observed));
+    auto truncated_auth_ie = optional_auth_ie;
+    truncated_auth_ie.pop_back();
+    assert(!parse_monitor_frame(truncated_auth_ie.data(), truncated_auth_ie.size(), observed));
+    auto orphan_auth_byte = authentication(true);
+    orphan_auth_byte.push_back(0);
+    assert(!parse_monitor_frame(orphan_auth_byte.data(), orphan_auth_byte.size(), observed));
+    auto fcs_auth = authentication(true);
+    fcs_auth.erase(fcs_auth.begin(), fcs_auth.begin() + 13);
+    fcs_auth.insert(fcs_auth.begin(), {0, 0, 15, 0, 0x2a, 0, 0, 0,
+                                      0x10, 0, 0x85, 0x09, 0, 0, 0xc4});
+    fcs_auth.insert(fcs_auth.end(), {0xde, 0xad, 0xbe, 0xef});
+    assert(parse_monitor_frame(fcs_auth.data(), fcs_auth.size(), observed));
     auto association = authentication(true);
     association[13] = 0x00;
     assert(!parse_monitor_frame(association.data(), association.size(), observed));
