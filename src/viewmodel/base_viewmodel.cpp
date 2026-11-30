@@ -1182,7 +1182,7 @@ void BaseViewModel::pcap_export_activate() {
         pcap_mount_job_.valid() || pcap_export_job_.valid()) return;
     if (pcap_capture_.active()) { pcap_message_ = "Stop recording before exporting"; pcap_export_result_visible_ = true; return; }
     if (pcap_device_cursor_ >= pcap_devices_.size()) { pcap_message_ = "No USB storage selected"; pcap_export_result_visible_ = true; return; }
-    const auto device = pcap_devices_[pcap_device_cursor_];
+    auto device = pcap_devices_[pcap_device_cursor_];
     if (device.mount_path.empty()) {
         pcap_message_ = "Mounting USB storage...";
         pcap_mount_job_ = std::async(std::launch::async, [device]() mutable {
