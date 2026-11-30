@@ -153,6 +153,10 @@ int main() {
     assert(parse_monitor_frame(fcs_auth.data(), fcs_auth.size(), observed));
     auto association = authentication(true);
     association[13] = 0x00;
+    assert(parse_monitor_frame(association.data(), association.size(), observed));
+    assert(observed.client == "22:33:44:55:66:77" &&
+           observed.station_evidence == platform::wireless::StationEvidence::Association);
+    association.resize(13 + 27);
     assert(!parse_monitor_frame(association.data(), association.size(), observed));
 
     uplink[13] = 0xD4; uplink[14] = 0; uplink.resize(13 + 10);
