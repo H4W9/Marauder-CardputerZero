@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "asset_manager.h"
@@ -192,8 +193,8 @@ void TitleBar::refresh_activity() {
     const auto count = view_model_.activity_count();
     set_visible(activity_label_, count != 0);
     // The idle P hint gives way to the job badge; an active recording stays visible.
-    if (count && !view_model_.pcap_active()) set_visible(pcap_label_, false);
-    else if (!count && !view_model_.pcap_active()) set_visible(pcap_label_, true);
+    const auto* pcap = lv_subject_get_string(view_model_.pcap_status_subject());
+    if (pcap && std::strcmp(pcap, "P") == 0) set_visible(pcap_label_, count == 0);
     if (!count) return;
     const char* label = count > 1 ? "2+" : view_model_.wardrive_uploading() ? "UP" :
                         view_model_.export_activity_running() ? "USB" : "MAP";
