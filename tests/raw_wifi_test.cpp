@@ -286,20 +286,20 @@ int main() {
                                             StationEvidence::Probe};
     assert(platform::wireless::merge_station(stations, probe_station, 100, 2));
     assert(stations.size() == 1 && stations[0].bssid.empty() && stations[0].has_rssi);
-    auto association = authentication(true);
-    association.resize(13 + 28);
-    association[13] = 0x00; // Association request from a client, before any data exchange.
-    assert(parse_monitor_frame(association.data(), association.size(), observed));
+    auto client_association = authentication(true);
+    client_association.resize(13 + 28);
+    client_association[13] = 0x00; // Association request from a client, before any data exchange.
+    assert(parse_monitor_frame(client_association.data(), client_association.size(), observed));
     assert(observed.client == probe_station.mac && observed.station_evidence == StationEvidence::Association);
     assert(platform::wireless::merge_station(stations,
         {observed.client, observed.bssid, observed.frequency_mhz, observed.rssi,
          observed.has_rssi, observed.client_transmitted, observed.station_evidence}, 200, 2));
     assert(stations.size() == 1 && stations[0].bssid == observed.bssid &&
            stations[0].evidence == StationEvidence::Association && stations[0].frames == 2);
-    auto malformed_association = association;
+    auto malformed_association = client_association;
     malformed_association[13 + 4] ^= 0x20;
     assert(!parse_monitor_frame(malformed_association.data(), malformed_association.size(), observed));
-    auto reassociation = association;
+    auto reassociation = client_association;
     reassociation.resize(13 + 34);
     reassociation[13] = 0x20;
     assert(parse_monitor_frame(reassociation.data(), reassociation.size(), observed));
