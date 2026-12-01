@@ -56,16 +56,16 @@ const std::vector<Item>& items_for(Id menu) {
         {"Setup", Color::Purple, Action::None, Id::BluetoothSetup, true, true},
     };
     static const std::vector<Item> bluetooth_discover = {
-        {"Nearby Devices", Color::Cyan, Action::OpenBluetoothDevices, Id::Main, false, true},
-        {"Find My", Color::Green, Action::OpenBluetoothFindMy, Id::Main, false, true},
-        {"iBeacon", Color::Blue, Action::OpenBluetoothIBeacon, Id::Main, false, true},
-        {"Flipper", Color::Magenta, Action::OpenBluetoothFlipper, Id::Main, false, true},
-        {"Flock", Color::Orange, Action::OpenBluetoothFlock, Id::Main, false, true},
-        {"Meta", Color::Purple, Action::OpenBluetoothMeta, Id::Main, false, true},
-        {"Serial Modules", Color::Red, Action::OpenBluetoothSerial, Id::Main, false, true},
+        {"Nearby Devices", Color::Cyan, Action::OpenBluetoothDevices, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Find My", Color::Green, Action::OpenBluetoothFindMy, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"iBeacon", Color::Blue, Action::OpenBluetoothIBeacon, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Flipper", Color::Magenta, Action::OpenBluetoothFlipper, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Flock", Color::Orange, Action::OpenBluetoothFlock, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Meta", Color::Purple, Action::OpenBluetoothMeta, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Serial Modules", Color::Red, Action::OpenBluetoothSerial, Id::Main, false, true, RadioRequirement::Bluetooth},
     };
     static const std::vector<Item> bluetooth_monitor = {
-        {"Raw Advertisements", Color::Cyan, Action::OpenBluetoothRaw, Id::Main, false, true},
+        {"Raw Advertisements", Color::Cyan, Action::OpenBluetoothRaw, Id::Main, false, true, RadioRequirement::Bluetooth},
     };
     static const std::vector<Item> bluetooth_attacks = {
         {"Advertisement tools", Color::Orange, Action::None, Id::Main, false, false},

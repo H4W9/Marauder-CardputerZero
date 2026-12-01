@@ -324,6 +324,8 @@ void BaseViewModel::prepare_deauth(platform::wireless::DeauthScope scope, std::s
 void BaseViewModel::execute_deauth() {
     if (deauth_sent_) { wifi_view_ = deauth_from_station_ ? 5 : 17; publish_wifi_scan(); return; }
     if (wifi_scan_detail_index_ >= wifi_networks_.size() || deauth_plan_.targets.empty()) return;
+    const auto warning = collection_warning(model::RadioRequirement::Monitor);
+    if (!warning.empty()) { deauth_message_ = warning; publish_wifi_scan(); return; }
     const auto& ap = wifi_networks_[wifi_scan_detail_index_];
     const auto mhz = static_cast<unsigned>(ap.frequency_mhz);
     if (!mhz) { deauth_message_ = "AP channel unavailable"; publish_wifi_scan(); return; }
@@ -427,6 +429,8 @@ void BaseViewModel::prepare_csa_target() {
 void BaseViewModel::execute_csa() {
     if (csa_sent_) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
     if (csa_plan_.targets.empty()) return;
+    const auto warning = collection_warning(model::RadioRequirement::Monitor);
+    if (!warning.empty()) { csa_message_ = warning; publish_wifi_scan(); return; }
     auto& session = monitor_session_for(model_.selected_adapter_id());
     const auto pinned = pcap_pinned_frequency();
     if (pinned && std::any_of(csa_plan_.targets.begin(), csa_plan_.targets.end(),
@@ -536,8 +540,8 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     bluetooth_search_.clear();
     bluetooth_search_editing_ = false;
     const auto* radio = collection_bluetooth_radio();
-    const std::string adapter_id = radio ? radio->id : "";
-    bluetooth_adapter_name_ = radio ? radio->name : "No adapter";
+    const std::string adapter_id = radio ? radio->id : model_.selected_bluetooth_id();
+    bluetooth_adapter_name_ = radio ? radio->name : "Selected adapter unavailable";
     if (adapter_id != bluetooth_adapter_id_) {
         bluetooth_devices_.clear();
         bluetooth_index_.clear();
@@ -569,9 +573,14 @@ std::vector<std::size_t> BaseViewModel::bluetooth_adapter_indices() const {
 }
 const platform::RadioDevice* BaseViewModel::collection_bluetooth_radio() const {
     const auto& saved = model_.selected_bluetooth_id();
+    if (saved.empty() || radio_busy()) return nullptr;
     const auto it = std::find_if(radio_list_.devices.begin(), radio_list_.devices.end(), [&](const auto& item) {
-        return item.kind == "Bluetooth" && item.state == "On" && (saved.empty() || item.id == saved);
+        return item.kind == "Bluetooth" && item.state == "On" && item.id == saved;
     });
+#if defined(__linux__) && !USE_DESKTOP
+    if (it != radio_list_.devices.end() &&
+        !std::ifstream("/sys/class/bluetooth/" + it->name + "/uevent")) return nullptr;
+#endif
     return it == radio_list_.devices.end() ? nullptr : &*it;
 }
 void BaseViewModel::show_bluetooth_adapters_page() {
@@ -608,9 +617,10 @@ void BaseViewModel::bluetooth_start_stop() {
         bluetooth_status_ = "Paused";
     } else {
         bluetooth_hci_retries_ = 0;
+        const auto warning = bluetooth_collection_warning();
         const auto* radio = collection_bluetooth_radio();
-        if (!radio) bluetooth_status_ = model_.selected_bluetooth_id().empty() ?
-            "Enable Bluetooth in Device > Radio setup" : "Selected adapter unavailable; choose another";
+        if (!warning.empty()) bluetooth_status_ = warning;
+        else if (!radio) bluetooth_status_ = "Selected Bluetooth adapter unavailable";
         else if (!bluetooth_hci_session_.start(radio->name))
             bluetooth_status_ = "Raw Bluetooth helper unavailable";
         else if (!bluetooth_session_.start(radio->name, true)) {
@@ -730,6 +740,14 @@ void BaseViewModel::bluetooth_select() {
         bluetooth_action_cursor_ = 0;
         bluetooth_view_ = 3;
     } else if (bluetooth_view_ == 3 && bluetooth_selected()) {
+        if (bluetooth_action_cursor_) {
+            const auto warning = bluetooth_collection_warning();
+            if (!warning.empty()) {
+                bluetooth_status_ = warning;
+                bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+                return;
+            }
+        }
         bluetooth_view_ = bluetooth_action_cursor_ ? 5 : 4;
         if (bluetooth_view_ == 5) {
             bluetooth_fox_.begin(bluetooth_selected()->observation.address, 0);
@@ -908,6 +926,8 @@ void BaseViewModel::restart_remote_id_scan() {
     if (!wifi_scan_running_ && !remote_ble_active())
         remote_message_ = wifi_scan_error_.empty() ?
             "Enable a WiFi monitor or Bluetooth adapter" : wifi_scan_error_;
+    else if (!wifi_scan_running_) remote_message_ = "WiFi off; Bluetooth only";
+    else if (!remote_ble_active()) remote_message_ = "Bluetooth off; WiFi only";
     publish_remote();
 }
 void BaseViewModel::show_map_packs_page() {
@@ -1031,7 +1051,9 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
         raw_session_ = false;
         remote_session_ = false;
         pineapple_session_ = false;
-        start_wifi_scan(true);
+        const auto wifi_warning = wardrive_wifi_warning();
+        if (wifi_warning.empty()) start_wifi_scan(true);
+        else gps_tool_message_ = wifi_warning;
         if (!wifi_scan_error_.empty()) gps_tool_message_ = wifi_scan_error_;
     }
     model_.set_current_page(model::AppPage::GpsTool);
@@ -1059,9 +1081,9 @@ void BaseViewModel::toggle_gps_recording() {
     } else if (gps_id_.empty()) {
         gps_tool_message_ = "Enable a GPS receiver in Device > Radio setup";
     } else {
-        if (wardrive_session_ && !wifi_scan_running_) start_wifi_scan();
+        if (wardrive_session_ && !wifi_scan_running_ && wardrive_wifi_warning().empty()) start_wifi_scan();
         if (wardrive_session_ && !wifi_scan_running_ && !bluetooth_available) {
-            gps_tool_message_ = wifi_scan_error_.empty() ? "Monitor capture unavailable" : wifi_scan_error_;
+            gps_tool_message_ = wifi_scan_error_.empty() ? wardrive_wifi_warning() : wifi_scan_error_;
             gps_tool_generation_.set(gps_tool_generation_.value() + 1);
             return;
         }
@@ -1240,8 +1262,9 @@ void BaseViewModel::begin_remote_fox_hunt() {
     const auto found = std::find_if(wifi_frequencies_.begin(), wifi_frequencies_.end(), [&](unsigned mhz) {
         return platform::wireless::channel_number(static_cast<int>(mhz)) == aircraft->lastWifiChannel;
     });
-    const bool wifi_target = wifi_scan_running_ && aircraft->lastWifiChannel && found != wifi_frequencies_.end();
-    if (!wifi_target && !(remote_ble_active() &&
+    const bool wifi_target = wifi_scan_running_ && collection_warning(model::RadioRequirement::Monitor).empty() &&
+        aircraft->lastWifiChannel && found != wifi_frequencies_.end();
+    if (!wifi_target && !(remote_ble_active() && bluetooth_collection_warning().empty() &&
           (aircraft->transportMask & static_cast<uint8_t>(RemoteIdTransport::Bluetooth)))) {
         remote_message_ = "Aircraft radio unavailable"; return;
     }
@@ -2209,6 +2232,8 @@ void BaseViewModel::credential_key(uint32_t key) {
 std::string BaseViewModel::collection_warning(model::RadioRequirement requirement) const {
     using Requirement = model::RadioRequirement;
     if (requirement == Requirement::None) return {};
+    if (requirement == Requirement::Bluetooth) return bluetooth_collection_warning();
+    if (adapters_.empty()) return "No WiFi interfaces detected";
     if (model_.selected_adapter_id().empty()) return "Select a WiFi adapter first";
     const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
         return adapter.stable_id == model_.selected_adapter_id();
@@ -2228,6 +2253,52 @@ std::string BaseViewModel::collection_warning(model::RadioRequirement requiremen
         return selected->monitor_mode == platform::wireless::CapabilityState::Unsupported ?
             "Select a monitor-capable adapter" : "Enable monitor mode first";
     return {};
+}
+
+std::string BaseViewModel::bluetooth_collection_warning() const {
+    if (radio_busy()) return "Bluetooth adapters are updating";
+    const auto devices = bluetooth_adapter_indices();
+    if (devices.empty()) return "No Bluetooth interfaces detected";
+    const auto& saved = model_.selected_bluetooth_id();
+    if (saved.empty()) return "Select a Bluetooth adapter first";
+    const auto selected = std::find_if(devices.begin(), devices.end(), [&](std::size_t index) {
+        return radio_list_.devices[index].id == saved;
+    });
+    if (selected == devices.end()) return "Selected Bluetooth adapter unavailable";
+    if (radio_list_.devices[*selected].state != "On") return "Enable selected Bluetooth adapter";
+#if defined(__linux__) && !USE_DESKTOP
+    if (!std::ifstream("/sys/class/bluetooth/" + radio_list_.devices[*selected].name + "/uevent"))
+        return "Selected Bluetooth adapter unavailable";
+#endif
+    return {};
+}
+
+bool BaseViewModel::bluetooth_cached(uint32_t filter, bool device_list) const {
+    if (!model_.selected_bluetooth_id().empty() &&
+        bluetooth_adapter_id_ != model_.selected_bluetooth_id()) return false;
+    if (device_list) return !bluetooth_devices_.empty();
+    return filter && std::any_of(bluetooth_devices_.begin(), bluetooth_devices_.end(),
+        [filter](const auto& item) { return (item.classification.matches & filter) != 0; });
+}
+
+std::string BaseViewModel::wardrive_wifi_warning() const {
+    if (adapters_.empty()) return "No WiFi interfaces detected";
+    const auto& selected_id = model_.selected_adapter_id();
+    if (selected_id.empty()) return "Select a WiFi adapter first";
+    const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& item) {
+        return item.stable_id == selected_id;
+    });
+    if (selected == adapters_.end()) return "Selected WiFi adapter unavailable";
+    const auto eligible = [&](const auto& adapter) {
+        if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
+            adapter.frequencies.empty()) return false;
+        const auto use = platform::wireless::connection_use(adapter.interface_name);
+        return use != platform::wireless::ConnectionUse::Connected &&
+               use != platform::wireless::ConnectionUse::Hotspot;
+    };
+    if (model_.wardrive_all_idle_adapters() ?
+        std::any_of(adapters_.begin(), adapters_.end(), eligible) : eligible(*selected)) return {};
+    return "No idle monitor-capable WiFi adapter";
 }
 
 void BaseViewModel::marauder_menu_activate() {
@@ -2838,7 +2909,12 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
 }
 
 void BaseViewModel::start_wifi_scan(bool clear_results) {
-    if (wardrive_session_) { start_wardrive_capture(clear_results); return; }
+    if (wardrive_session_) {
+        wifi_scan_error_ = wardrive_wifi_warning();
+        if (!wifi_scan_error_.empty()) { publish_wifi_scan(); return; }
+        start_wardrive_capture(clear_results);
+        return;
+    }
     stop_wifi_capture();
     if (remote_session_) { remote_view_ = 0; remote_detail_tab_ = 0; }
     const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {

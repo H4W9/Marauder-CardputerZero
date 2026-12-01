@@ -112,6 +112,7 @@ int main() {
         MarauderMenuAction::OpenBluetoothSerial,
     };
     for (std::size_t i = 0; i < 7; ++i) {
+        if (menu.item(i).radio != model::RadioRequirement::Bluetooth) return 100 + static_cast<int>(i);
         if (!select_index(menu, i) || menu.activate() != bluetooth_actions[i]) return 42 + static_cast<int>(i);
     }
     menu.move(0, 1);
@@ -122,7 +123,8 @@ int main() {
     if (menu.selected_index() != 0) return 52;
     select_index(menu, 1);
     menu.activate();
-    if (menu.item_count() != 1 || menu.activate() != MarauderMenuAction::OpenBluetoothRaw) return 53;
+    if (menu.item_count() != 1 || menu.item(0).radio != model::RadioRequirement::Bluetooth ||
+        menu.activate() != MarauderMenuAction::OpenBluetoothRaw) return 53;
     menu.back();
     select_index(menu, 2);
     menu.activate();

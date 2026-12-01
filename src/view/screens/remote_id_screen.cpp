@@ -218,9 +218,9 @@ void RemoteIdScreen::render() {
     }
     lv_obj_set_pos(empty_, 126, 56);
     lv_obj_set_width(empty_, 176);
-    lv_label_set_text(empty_, vm.remote_wifi_active() || vm.remote_ble_active() ?
-        "Listening for aircraft..." : vm.remote_message().empty() ?
-        "No collection radio available" : vm.remote_message().c_str());
+    lv_label_set_text(empty_, !vm.remote_message().empty() ? vm.remote_message().c_str() :
+        vm.remote_wifi_active() || vm.remote_ble_active() ?
+        "Listening for aircraft..." : "No collection radio available");
     lv_obj_set_pos(detail_, 8, 18);
     if (details) lv_obj_add_flag(map_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(map_, LV_OBJ_FLAG_HIDDEN);
