@@ -1052,9 +1052,10 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
         remote_session_ = false;
         pineapple_session_ = false;
         const auto wifi_warning = wardrive_wifi_warning();
-        if (wifi_warning.empty()) start_wifi_scan(true);
-        else gps_tool_message_ = wifi_warning;
-        if (!wifi_scan_error_.empty()) gps_tool_message_ = wifi_scan_error_;
+        if (wifi_warning.empty()) {
+            start_wifi_scan(true);
+            if (!wifi_scan_error_.empty()) gps_tool_message_ = wifi_scan_error_;
+        } else gps_tool_message_ = wifi_warning;
     }
     model_.set_current_page(model::AppPage::GpsTool);
     publish_navigation();
@@ -2292,6 +2293,9 @@ std::string BaseViewModel::wardrive_wifi_warning() const {
     const auto eligible = [&](const auto& adapter) {
         if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
             adapter.frequencies.empty()) return false;
+        const std::string path = "/sys/class/net/" + adapter.interface_name + "/ifindex";
+        std::string index;
+        if (!(std::ifstream(path) >> index) || index != adapter.ifindex) return false;
         const auto use = platform::wireless::connection_use(adapter.interface_name);
         return use != platform::wireless::ConnectionUse::Connected &&
                use != platform::wireless::ConnectionUse::Hotspot;
