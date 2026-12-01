@@ -4,6 +4,7 @@
 #include "asset_manager.h"
 #include "theme.h"
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 namespace screen {
@@ -48,6 +49,7 @@ void ActivityScreen::build_content(lv_obj_t* content) {
         row.progress = label(150, 3, 148, 10);
         lv_obj_set_style_text_align(row.progress, LV_TEXT_ALIGN_RIGHT, 0);
         row.result = label(8, 18, 290, 9);
+        lv_label_set_long_mode(row.result, LV_LABEL_LONG_SCROLL_CIRCULAR);
         lv_obj_set_style_text_color(row.result, colors.text_disabled, 0);
     }
     set_key_guide("Esc Back");
@@ -78,7 +80,8 @@ void ActivityScreen::render() {
         auto& row = rows_[i];
         lv_label_set_text(row.name, names[i]);
         lv_label_set_text(row.progress, active[i] ? progress[i].c_str() : results[i].empty() ? "IDLE" : "LAST RESULT");
-        lv_label_set_text(row.result, results[i].empty() ? "No recent result" : results[i].c_str());
+        const char* detail = results[i].empty() ? "No recent result" : results[i].c_str();
+        if (std::strcmp(lv_label_get_text(row.result), detail) != 0) lv_label_set_text(row.result, detail);
         lv_obj_set_style_text_color(row.name, i == 0 ? colors.success : i == 1 ? colors.info : colors.warning, 0);
         lv_obj_set_style_text_color(row.progress, active[i] ? colors.warning : colors.text_disabled, 0);
     }
