@@ -840,6 +840,8 @@ private:
     std::vector<platform::wireless::ProbeRequestObservation> incoming_probe_requests_;
     std::thread wifi_scan_thread_;
     std::vector<unsigned> wifi_frequencies_;
+    std::vector<unsigned> remote_scan_frequencies_;
+    std::size_t remote_hop_index_{};
     std::future<std::string> wifi_hop_job_;
     std::size_t wifi_hop_index_{};
     unsigned wifi_tuned_frequency_{};

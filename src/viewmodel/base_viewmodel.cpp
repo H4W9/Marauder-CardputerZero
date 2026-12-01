@@ -9,6 +9,7 @@
 #include "system_diagnostics.h"
 #include "radio_power.h"
 #include "channel_survey.h"
+#include "remote_id_channels.h"
 #include "wardrive_plan.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <chrono>
@@ -905,7 +906,8 @@ void BaseViewModel::restart_remote_id_scan() {
         if (!bluetooth_session_.start(radio->name, true)) bluetooth_hci_session_.stop();
     }
     if (!wifi_scan_running_ && !remote_ble_active())
-        remote_message_ = "Enable a WiFi monitor or Bluetooth adapter";
+        remote_message_ = wifi_scan_error_.empty() ?
+            "Enable a WiFi monitor or Bluetooth adapter" : wifi_scan_error_;
     publish_remote();
 }
 void BaseViewModel::show_map_packs_page() {
@@ -2856,6 +2858,13 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
     wifi_frequencies_.erase(std::unique(wifi_frequencies_.begin(), wifi_frequencies_.end()), wifi_frequencies_.end());
     wifi_scan_error_ = collection_warning(model::RadioRequirement::Monitor);
     if (!wifi_scan_error_.empty()) { publish_wifi_scan(); return; }
+    remote_scan_frequencies_ = remote_session_ ?
+        platform::remote_id::scan_frequencies(wifi_frequencies_) : std::vector<unsigned>{};
+    if (remote_session_ && remote_scan_frequencies_.empty()) {
+        wifi_scan_error_ = "Adapter has no Remote ID channel 6 or 149";
+        publish_wifi_scan();
+        return;
+    }
     const int capture = monitor_session_for(model_.selected_adapter_id()).capture_socket();
     if (capture < 0) {
         wifi_scan_error_ = "Monitor capture unavailable";
@@ -2900,6 +2909,7 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
     wifi_capture_stop_ = false;
     wifi_capture_failed_ = false;
     wifi_hop_index_ = 0;
+    remote_hop_index_ = 0;
     raw_channel_index_ = 0;
     wifi_tuned_frequency_ = 0;
     wifi_tune_failed_frequency_ = 0;
@@ -3021,6 +3031,7 @@ void BaseViewModel::advance_wifi_channel() {
             wifi_scan_error_.clear();
         }
         else { wifi_tune_failed_frequency_ = wifi_frequencies_[wifi_hop_index_]; wifi_scan_error_ = "Channel tune failed"; }
+        if (remote_session_) wifi_hop_tick_ = lv_tick_get();
         publish_wifi_scan();
     }
     const auto& recording = pcap_capture_.filter();
@@ -3032,10 +3043,17 @@ void BaseViewModel::advance_wifi_channel() {
                             (wifi_view_ == 8 && station_inventory_entry_))) ||
                          (pineapple_session_ && wifi_view_ == 11) ||
                          (raw_browsing && raw_auto_hop_);
-    if (!pinned && wifi_hop_tick_ && lv_tick_elaps(wifi_hop_tick_) < 650 && hopping) return;
+    const bool remote_hopping = remote_session_ && remote_view_ != 3;
+    const unsigned dwell = remote_hopping && !remote_scan_frequencies_.empty() ?
+        platform::remote_id::dwell_ms(remote_scan_frequencies_[remote_hop_index_]) : 650u;
+    if (!pinned && wifi_hop_tick_ && lv_tick_elaps(wifi_hop_tick_) < dwell && hopping) return;
     unsigned requested{};
     if (pinned) {
         requested = static_cast<unsigned>(recording.frequency_mhz);
+    } else if (remote_hopping && !remote_scan_frequencies_.empty()) {
+        remote_hop_index_ = wifi_hop_tick_ ?
+            (remote_hop_index_ + 1) % remote_scan_frequencies_.size() : 0;
+        requested = remote_scan_frequencies_[remote_hop_index_];
     } else if (hopping) {
         wifi_hop_index_ = wifi_hop_tick_ ? (wifi_hop_index_ + 1) % wifi_frequencies_.size() : 0;
         requested = wifi_frequencies_[wifi_hop_index_];
@@ -3058,7 +3076,11 @@ void BaseViewModel::advance_wifi_channel() {
     const auto found = std::find(wifi_frequencies_.begin(), wifi_frequencies_.end(), requested);
     if (found == wifi_frequencies_.end()) return;
     wifi_hop_index_ = static_cast<size_t>(found - wifi_frequencies_.begin());
-    if (requested == wifi_tuned_frequency_ || requested == wifi_tune_failed_frequency_) return;
+    if (requested == wifi_tuned_frequency_) {
+        if (remote_hopping) wifi_hop_tick_ = lv_tick_get();
+        return;
+    }
+    if (requested == wifi_tune_failed_frequency_ && !remote_session_) return;
     wifi_hop_tick_ = lv_tick_get();
     auto* session = &monitor_session_for(model_.selected_adapter_id());
     wifi_hop_job_ = std::async(std::launch::async, [session, requested] { return session->tune(requested); });

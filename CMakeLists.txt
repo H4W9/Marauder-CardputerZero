@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.84 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.85 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -692,6 +692,9 @@ if(BUILD_TESTING AND USE_DESKTOP)
         src/platform/wifi_security.cpp src/platform/pineapple_wifi.cpp)
     target_include_directories(remote_id_wifi_test PRIVATE src/platform)
     add_test(NAME remote_id_wifi_test COMMAND remote_id_wifi_test)
+    add_executable(remote_id_channels_test tests/remote_id_channels_test.cpp)
+    target_include_directories(remote_id_channels_test PRIVATE src/platform)
+    add_test(NAME remote_id_channels_test COMMAND remote_id_channels_test)
     add_executable(remote_id_ble_test tests/remote_id_ble_test.cpp src/platform/remote_id_ble.cpp
         src/platform/RemoteIdDecoder.cpp src/platform/RemoteIdModel.cpp)
     target_include_directories(remote_id_ble_test PRIVATE src/platform)

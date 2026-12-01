@@ -23,6 +23,7 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 ### Location, recordings, and files
 
 - **Location** provides GPS status and track recording, Wi-Fi and Bluetooth Remote ID detection, and an aircraft map. Optional offline map packs can also be used in the wardrive map.
+- Wi-Fi Remote ID listens on channel 6 and, when supported by the selected adapter, channel 149. Beacon transmitters on other channels are outside this focused scan; Bluetooth detection runs separately.
 - **Wardrive** logs Wi-Fi AP and Bluetooth observations only when a valid GPS fix is held. It offers feed, map, channel-distribution, and radio-block views. Settings control channel dwell, priority channels, and whether one or all idle Wi-Fi adapters participate. A device seen without a fix can be recorded if it is observed again after the fix returns.
 - Save observed inventories as recon sessions. **Device → Files & Storage** can reopen them, import classic Wi-Fi `.pcap` files from USB into read-only AP/station/probe lists, browse and export saved captures, and browse wardrive CSV logs. The importer does not accept PCAPng or Bluetooth captures.
 - **Device → Accounts & Uploads** stores WiGLE and WDGWars credentials, checks them, and controls manual wardrive-log uploads. File and batch progress, plus separate service results, appear on screen. **Device → Activity** shows background upload, export, and map-download progress.
