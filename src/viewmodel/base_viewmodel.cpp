@@ -261,7 +261,7 @@ void BaseViewModel::show_wifi_scan_page() {
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
     if (wifi_networks_.empty()) start_wifi_scan();
-    else publish_wifi_scan();
+    else { wifi_scan_error_.clear(); publish_wifi_scan(); }
 }
 void BaseViewModel::show_deauth_page() {
     csa_entry_ = false;
@@ -1002,7 +1002,7 @@ void BaseViewModel::show_pineapple_page() {
     // Raw collection may already have built candidates. Preserve that static list;
     // D/Restart remains the explicit way to clear it and begin fresh detection.
     if (pineapple_items_.empty()) start_wifi_scan();
-    else publish_wifi_scan();
+    else { wifi_scan_error_.clear(); publish_wifi_scan(); }
 }
 void BaseViewModel::show_gps_tool(GpsTool tool) {
     bluetooth_session_.stop();
@@ -3518,7 +3518,7 @@ void BaseViewModel::show_station_inventory_page() {
         start_wifi_scan(false);
         station_inventory_entry_ = true;
         wifi_view_ = 8; wifi_scan_details_expanded_ = true;
-    }
+    } else wifi_scan_error_.clear();
     publish_wifi_scan();
 }
 void BaseViewModel::show_probe_requests_page() {
@@ -3532,7 +3532,7 @@ void BaseViewModel::show_probe_requests_page() {
     if (probe_requests_.empty()) {
         start_wifi_scan(false);
         wifi_view_ = 21; wifi_scan_details_expanded_ = true;
-    }
+    } else wifi_scan_error_.clear();
     publish_wifi_scan();
 }
 void BaseViewModel::show_raw_filters() {
