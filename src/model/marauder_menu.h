@@ -60,6 +60,7 @@ enum class MarauderMenuAction {
     CycleTrafficSource,
     OpenAdapters,
     OpenDiagnostics,
+    OpenActivity,
     CycleBatteryDisplay,
     CycleCensor,
     CycleWardriveDwell,

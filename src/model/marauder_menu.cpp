@@ -88,6 +88,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Display & Privacy", Color::Green, Action::None, Id::Display, true, true},
         {"Files & Storage", Color::Blue, Action::None, Id::FilesAndMemory, true, true},
         {"Accounts & Uploads", Color::Magenta, Action::None, Id::Accounts, true, true},
+        {"Activity", Color::Orange, Action::OpenActivity, Id::Main, false, true},
         {"System Info", Color::Purple, Action::OpenDiagnostics, Id::Main, false, true},
     };
     static const std::vector<Item> wardrive_settings = {

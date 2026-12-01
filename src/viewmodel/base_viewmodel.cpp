@@ -2287,6 +2287,10 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenDiagnostics:
             show_diagnostics_page();
             break;
+        case model::MarauderMenuAction::OpenActivity:
+            model_.set_current_page(model::AppPage::Activity);
+            publish_navigation();
+            break;
         case Action::OpenTraffic:
             model_.set_current_page(model::AppPage::Traffic);
             publish_navigation();
@@ -3572,6 +3576,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         if (self->wardrive_upload_job_.valid() &&
             self->wardrive_upload_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             self->wardrive_message_ = self->wardrive_upload_job_.get();
+            self->last_upload_result_ = self->wardrive_message_;
             self->refresh_wardrive_files();
         } else if (self->wardrive_upload_job_.valid() &&
                    self->model_.current_page() == model::AppPage::WardriveFiles &&
@@ -3599,6 +3604,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
             self->pcap_mount_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             auto mounted = self->pcap_mount_job_.get();
             self->pcap_message_ = mounted.first.message;
+            if (!mounted.first.ok) self->last_export_result_ = self->pcap_message_;
             if (mounted.first.ok && self->pcap_device_cursor_ < self->pcap_devices_.size()) {
                 self->pcap_devices_[self->pcap_device_cursor_] = std::move(mounted.second);
                 self->pcap_export_activate();
@@ -3611,6 +3617,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
             self->pcap_export_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto result = self->pcap_export_job_.get();
             self->pcap_message_ = result.message;
+            self->last_export_result_ = self->pcap_message_;
             self->pcap_export_result_visible_ = true;
             self->pcap_export_cancel_->store(false);
             self->pcap_device_refresh_tick_ = lv_tick_get();
@@ -3743,6 +3750,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                     self->model_.set_map_zoom(self->map_download_zoom_) && self->model_.set_map_pack(self->map_download_pack_))
                     self->map_message_ = self->model_.censor_enabled() ?
                         "Installed; Censor hides map tiles" : "Installed and selected for Remote ID";
+                self->last_map_result_ = self->map_message_;
                 ++self->map_storage_revision_;
                 self->map_generation_.set(self->map_generation_.value() + 1);
             } else if (self->model_.current_page() == model::AppPage::MapPacks &&
