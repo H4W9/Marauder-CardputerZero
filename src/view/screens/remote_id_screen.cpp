@@ -185,7 +185,7 @@ void RemoteIdScreen::render() {
                            ble_fox ? vm.remote_ble_active() :
                            vm.wifi_tuned_frequency() == vm.fox_hunt().frequency_mhz(),
                            vm.censor_enabled(), ble_fox, vm.remote_message());
-        set_key_guide("Esc Operations  P PCAP");
+        set_key_guide("Esc Operations  P PCAP  I Keys");
         return;
     }
     if (operations) {
@@ -213,7 +213,7 @@ void RemoteIdScreen::render() {
         lv_label_set_text(empty_, vm.remote_message().c_str());
         if (vm.remote_message().empty()) lv_obj_add_flag(empty_, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(empty_, LV_OBJ_FLAG_HIDDEN);
-        set_key_guide("F/X Browse  Enter Open  Esc Map");
+        set_key_guide("F/X Browse  Enter Open  I Keys  Esc Map");
         return;
     }
     lv_obj_set_pos(empty_, 126, 56);
@@ -267,7 +267,7 @@ void RemoteIdScreen::render() {
             text += transports;
         }
         lv_label_set_text(detail_, text.c_str());
-        set_key_guide("F/X Details  Esc Actions");
+        set_key_guide("F/X Details  I Keys  Esc Actions");
         return;
     }
     lv_obj_add_flag(detail_, LV_OBJ_FLAG_HIDDEN);
@@ -395,6 +395,6 @@ void RemoteIdScreen::render() {
         lv_label_set_text(row.meta, meta.c_str());
         lv_obj_set_style_text_color(row.meta, colors.text_disabled, 0);
     }
-    set_key_guide("F/X Select  Enter Actions  Esc Back");
+    set_key_guide("F/X Select  Enter Actions  D Scan  I Keys");
 }
 }

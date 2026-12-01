@@ -273,6 +273,7 @@ public:
     void toggle_bluetooth_adapter_details();
     const std::string& selected_bluetooth_id() const { return model_.selected_bluetooth_id(); }
     void bluetooth_start_stop();
+    void bluetooth_restart_scan();
     void bluetooth_toggle_builder();
     void bluetooth_show_filters();
     void bluetooth_show_devices();
@@ -305,6 +306,7 @@ public:
     const model::FoxHunt& bluetooth_fox() const { return bluetooth_fox_; }
     lv_subject_t* bluetooth_subject() { return bluetooth_generation_.native(); }
     void show_remote_id_page();
+    void restart_remote_id_scan();
     void show_map_packs_page();
     void move_map_pack(int direction);
     void select_map_pack();

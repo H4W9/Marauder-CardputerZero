@@ -452,15 +452,12 @@ void GpsToolScreen::render() {
     lv_obj_set_style_text_color(detail_, colors.info, 0);
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
     lv_obj_set_style_text_color(file_, colors.text_disabled, 0);
-    set_key_guide(wardrive ? (assignment_view ? (record ? "M Feed  F/X Ch  Z/C Radio  Enter Stop" :
-                                                       "M Feed  F/X Ch  Z/C Radio  Enter Log") :
-                              channel_view ? (record ? "M Radios  F/X Scroll  Enter Stop  Esc Back" :
-                                                       "M Radios  F/X Scroll  Enter Log  Esc Back") :
-                              map_view ? (record ? "M Channels  Enter Stop  Esc Back" :
-                                                   "M Channels  Enter Log  Esc Back") :
-                              record ? "M Map  Enter Stop  Esc Back" :
-                                       "M Map  Enter New log  Esc Back") :
-                  track ? "Enter Start/Stop  Esc Save & Back  P PCAP" : "Esc Back  P PCAP");
+    set_key_guide(wardrive ? (assignment_view ? "M Feed  F/X Ch  Z/C Radio  I Keys" :
+                              channel_view ? "M Radios  F/X Scroll  I Keys" :
+                              map_view ? "M Channels  Enter Log/Stop  I Keys" :
+                              record ? "M Map  Enter Stop  I Keys" :
+                                       "M Map  Enter New log  I Keys") :
+                  track ? "Enter Start/Stop  I Keys  Esc Save" : "I Keys  Esc Back");
 }
 void GpsToolScreen::render_wardrive_map() {
     auto& vm = view_model();

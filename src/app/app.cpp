@@ -175,6 +175,22 @@ private:
             if (!long_pressed) view_model_.bluetooth_search_key(key);
             return true;
         }
+        const bool collection_help = view_model_.current_page() == model::AppPage::WifiScan ||
+                                     view_model_.current_page() == model::AppPage::BluetoothCapture ||
+                                     view_model_.current_page() == model::AppPage::RemoteId ||
+                                     view_model_.current_page() == model::AppPage::GpsTool;
+        const bool help_key = key == platform::kKeyHelp ||
+                              (collection_help && (key == 'i' || key == 'I'));
+        if (help_popup_->visible()) {
+            if (!long_pressed && (key == LV_KEY_ESC || help_key)) help_popup_->hide();
+            else if (!long_pressed && (key == LV_KEY_UP || key == 'f' || key == 'F')) help_popup_->scroll(-1);
+            else if (!long_pressed && (key == LV_KEY_DOWN || key == 'x' || key == 'X')) help_popup_->scroll(1);
+            return true;
+        }
+        if (help_key) {
+            if (!long_pressed) { toast_->hide(); help_popup_->show(view_model_.current_page()); }
+            return true;
+        }
         if (!long_pressed && (key == 'v' || key == 'V') &&
             (view_model_.current_page() == model::AppPage::WifiScan ||
              view_model_.current_page() == model::AppPage::BluetoothCapture)) {
@@ -264,26 +280,6 @@ private:
             return true;
         }
 
-        if (key == platform::kKeyHelp) {
-            if (!long_pressed) {
-                toast_->hide();
-                if (help_popup_->visible()) {
-                    help_popup_->hide();
-                }
-                else {
-                    help_popup_->show(view_model_.current_page());
-                }
-            }
-            return true;
-        }
-
-        if (help_popup_->visible()) {
-            if (key == LV_KEY_ESC && !long_pressed) {
-                help_popup_->hide();
-            }
-            return true;
-        }
-
         if (key == LV_KEY_ESC && !long_pressed) {
             if (view_model_.current_page() == model::AppPage::ReconSessions) {
                 view_model_.recon_back();
@@ -360,8 +356,13 @@ private:
             if (key == LV_KEY_ENTER) {
                 const auto index = view_model_.marauder_menu_selected_index();
                 const auto& item = view_model_.marauder_menu_item(index);
-                const auto warning = view_model_.collection_warning(
-                    item.action == model::MarauderMenuAction::OpenTraffic ? view_model_.traffic_requirement() : item.radio);
+                using Action = model::MarauderMenuAction;
+                const bool cached = (item.action == Action::OpenWifiScan && !view_model_.wifi_items().empty()) ||
+                                    (item.action == Action::OpenStations && !view_model_.stations().empty()) ||
+                                    (item.action == Action::OpenProbeRequests && !view_model_.probe_requests().empty()) ||
+                                    (item.action == Action::OpenPineapple && !view_model_.pineapple_items().empty());
+                const auto warning = cached ? std::string{} : view_model_.collection_warning(
+                    item.action == Action::OpenTraffic ? view_model_.traffic_requirement() : item.radio);
                 if (warning.empty()) view_model_.marauder_menu_activate();
                 else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);
             }
@@ -380,6 +381,10 @@ private:
             if (action == NavigationAction::Details) { view_model_.toggle_system_info_details(); return true; }
         }
         if (view_model_.current_page() == model::AppPage::BluetoothCapture) {
+            if ((key == 'd' || key == 'D') &&
+                (view_model_.bluetooth_view() == 0 || view_model_.bluetooth_view() == 2)) {
+                view_model_.bluetooth_restart_scan(); return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.bluetooth_move(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.bluetooth_move(1); return true; }
             if (key == LV_KEY_ENTER) { view_model_.bluetooth_select(); return true; }
@@ -545,6 +550,9 @@ private:
         }
 
         if (view_model_.current_page() == model::AppPage::RemoteId) {
+            if ((key == 'd' || key == 'D') && view_model_.remote_view() == 0) {
+                view_model_.restart_remote_id_scan(); return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.remote_move(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.remote_move(1); return true; }
             if (action == NavigationAction::Primary) { view_model_.remote_open_details(); return true; }
@@ -624,7 +632,9 @@ private:
                     view_model_.show_station_list(); return true;
                 }
                 if (view_model_.wifi_view() == 1) view_model_.advance_wifi_info_tab();
-                else if (view_model_.wifi_view() == 0 || view_model_.wifi_view() == 11 || view_model_.wifi_view() == 19) {
+                else if (view_model_.wifi_view() == 0 || view_model_.wifi_view() == 11 || view_model_.wifi_view() == 19 ||
+                         view_model_.wifi_view() == 21 ||
+                         (view_model_.wifi_view() == 8 && !view_model_.raw_session())) {
                     const auto warning = view_model_.collection_warning(model::RadioRequirement::Monitor);
                     if (warning.empty()) view_model_.restart_wifi_scan();
                     else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);

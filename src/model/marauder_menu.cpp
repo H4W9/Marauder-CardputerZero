@@ -30,8 +30,8 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> wifi_discover = {
         {"Access Points", Color::Orange, Action::OpenWifiScan, Id::Main, false, true, RadioRequirement::Monitor},
-        {"Stations", Color::Cyan, Action::OpenStations, Id::Main, false, true},
-        {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true},
+        {"Stations", Color::Cyan, Action::OpenStations, Id::Main, false, true, RadioRequirement::Monitor},
+        {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pineapple Detector", Color::Yellow, Action::OpenPineapple, Id::Main, false, true, RadioRequirement::Monitor},
     };
     static const std::vector<Item> wifi_monitor = {
