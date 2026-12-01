@@ -249,15 +249,19 @@ void BaseViewModel::show_adapters_page() {
     publish_navigation();
 }
 void BaseViewModel::show_wifi_scan_page() {
+    if (wifi_scan_running_) stop_wifi_capture();
     station_inventory_entry_ = false;
     deauth_entry_ = false;
     csa_entry_ = false;
     raw_session_ = false;
     remote_session_ = false;
     pineapple_session_ = false;
+    wifi_view_ = 0;
+    wifi_scan_details_expanded_ = false;
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
-    if (!wifi_scan_running_) start_wifi_scan();
+    if (wifi_networks_.empty()) start_wifi_scan();
+    else { wifi_scan_error_.clear(); publish_wifi_scan(); }
 }
 void BaseViewModel::show_deauth_page() {
     csa_entry_ = false;
@@ -543,14 +547,17 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     bluetooth_feed_offset_ = 0;
     bluetooth_filter_ = filter;
     bluetooth_builder_ = filter != 0 || device_list;
-    bluetooth_view_ = device_list ? 2 : 0;
+    const bool collected = device_list ? !bluetooth_devices_.empty() :
+        filter && std::any_of(bluetooth_devices_.begin(), bluetooth_devices_.end(),
+            [filter](const auto& item) { return (item.classification.matches & filter) != 0; });
+    bluetooth_view_ = device_list || collected ? 2 : 0;
     bluetooth_cursor_ = bluetooth_action_cursor_ = 0;
     bluetooth_action_record_ = static_cast<std::size_t>(-1);
     bluetooth_filter_cursor_ = 0;
-    bluetooth_status_ = "Starting";
+    bluetooth_status_ = collected ? "Paused; press D for a new scan" : "Starting";
     model_.set_current_page(model::AppPage::BluetoothCapture);
     publish_navigation();
-    bluetooth_start_stop();
+    if (!collected) bluetooth_start_stop();
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
 std::vector<std::size_t> BaseViewModel::bluetooth_adapter_indices() const {
@@ -610,6 +617,19 @@ void BaseViewModel::bluetooth_start_stop() {
             bluetooth_status_ = "Bluetooth discovery unavailable";
         } else bluetooth_status_ = std::string("Starting ") + radio->name;
     }
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+void BaseViewModel::bluetooth_restart_scan() {
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    bluetooth_start_stop();
+    if (!bluetooth_session_.active() || !bluetooth_hci_session_.active()) return;
+    bluetooth_devices_.clear();
+    bluetooth_index_.clear();
+    bluetooth_feed_.clear();
+    bluetooth_total_ = 0;
+    bluetooth_cursor_ = bluetooth_feed_offset_ = 0;
+    bluetooth_status_ = "Starting";
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
 void BaseViewModel::bluetooth_toggle_builder() {
@@ -863,6 +883,22 @@ void BaseViewModel::show_remote_id_page() {
     remote_message_.clear();
     model_.set_current_page(model::AppPage::RemoteId);
     publish_navigation();
+    if (remote_store_.size()) {
+        stop_wifi_capture();
+        remote_message_ = "Paused; press D for a new scan";
+        publish_remote();
+        return;
+    }
+    restart_remote_id_scan();
+}
+void BaseViewModel::restart_remote_id_scan() {
+    stop_wifi_capture();
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    remote_store_.clear();
+    remote_cursor_ = 0;
+    remote_view_ = 0;
+    remote_message_.clear();
     start_wifi_scan();
     const auto* radio = collection_bluetooth_radio();
     if (radio && bluetooth_hci_session_.start(radio->name)) {
@@ -966,7 +1002,7 @@ void BaseViewModel::show_pineapple_page() {
     // Raw collection may already have built candidates. Preserve that static list;
     // D/Restart remains the explicit way to clear it and begin fresh detection.
     if (pineapple_items_.empty()) start_wifi_scan();
-    else publish_wifi_scan();
+    else { wifi_scan_error_.clear(); publish_wifi_scan(); }
 }
 void BaseViewModel::show_gps_tool(GpsTool tool) {
     bluetooth_session_.stop();
@@ -2944,7 +2980,15 @@ void BaseViewModel::restart_wifi_scan() {
         start_wifi_scan(false);
         return;
     }
+    const bool station_list = wifi_view_ == 8 && station_inventory_entry_;
+    const bool probe_list = wifi_view_ == 21;
     start_wifi_scan(true);
+    if (station_list || probe_list) {
+        station_inventory_entry_ = station_list;
+        wifi_view_ = station_list ? 8 : 21;
+        wifi_scan_details_expanded_ = true;
+        publish_wifi_scan();
+    }
 }
 
 void BaseViewModel::stop_wifi_capture() {
@@ -2984,7 +3028,7 @@ void BaseViewModel::advance_wifi_channel() {
     const bool raw_browsing = raw_session_ && (wifi_view_ == 0 || wifi_view_ == 7 ||
                                                  wifi_view_ == 8 || wifi_view_ == 9);
     const bool hopping = wardrive_session_ || (remote_session_ && remote_view_ != 3) ||
-                         (!raw_session_ && !pineapple_session_ && (wifi_view_ == 0 || wifi_view_ == 16 || wifi_view_ == 19 ||
+                         (!raw_session_ && !pineapple_session_ && (wifi_view_ == 0 || wifi_view_ == 16 || wifi_view_ == 19 || wifi_view_ == 21 ||
                             (wifi_view_ == 8 && station_inventory_entry_))) ||
                          (pineapple_session_ && wifi_view_ == 11) ||
                          (raw_browsing && raw_auto_hop_);
@@ -3470,9 +3514,11 @@ void BaseViewModel::show_station_inventory_page() {
     wifi_view_ = 8; wifi_scan_details_expanded_ = true;
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
-    start_wifi_scan(false);
-    station_inventory_entry_ = true;
-    wifi_view_ = 8; wifi_scan_details_expanded_ = true;
+    if (stations_.empty()) {
+        start_wifi_scan(false);
+        station_inventory_entry_ = true;
+        wifi_view_ = 8; wifi_scan_details_expanded_ = true;
+    } else wifi_scan_error_.clear();
     publish_wifi_scan();
 }
 void BaseViewModel::show_probe_requests_page() {
@@ -3482,7 +3528,12 @@ void BaseViewModel::show_probe_requests_page() {
     station_inventory_entry_ = false; probe_request_cursor_ = 0;
     wifi_view_ = 21; wifi_scan_details_expanded_ = true;
     model_.set_current_page(model::AppPage::WifiScan);
-    publish_navigation(); publish_wifi_scan();
+    publish_navigation();
+    if (probe_requests_.empty()) {
+        start_wifi_scan(false);
+        wifi_view_ = 21; wifi_scan_details_expanded_ = true;
+    } else wifi_scan_error_.clear();
+    publish_wifi_scan();
 }
 void BaseViewModel::show_raw_filters() {
     if (!raw_session_ || !wifi_scan_running_) return;

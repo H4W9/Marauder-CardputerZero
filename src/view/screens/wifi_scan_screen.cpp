@@ -456,25 +456,24 @@ void WifiScanScreen::render() {
     lv_obj_set_style_text_font(message_, message_font ? message_font : LV_FONT_DEFAULT, 0);
     lv_label_set_text(message_, message.c_str());
     set_key_guide(mode == 0 && vm.wifi_search_editing() ? "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
-                  probe_list ? "F/X Browse  Esc Back" :
+                  probe_list ? "F/X Browse  D Scan  I Keys  Esc Back" :
                   csa_targets ? "F/X Browse  Enter Choose  D Restart  Esc Back" :
                   csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : "F/X Targets  Enter Send  Esc Cancel") :
                   deauth_ap ? "F/X Browse  Enter Targets  Esc Back" :
                   deauth_targets ? "F/X Browse  Enter Toggle/Choose  Esc AP" :
                   deauth_confirm ? (vm.deauth_sent() ? "Enter Back  Esc Targets" : "Enter Send  Esc Cancel") :
-                  pine_list ? "F/X Browse  Enter Actions  D Restart  Esc Back" :
+                  pine_list ? "F/X Browse  Enter Actions  D Scan  I Keys" :
                   pine_ops ? "F/X Browse  Enter Open  Esc List" :
                   pine_info ? "Esc Actions  P PCAP" :
                   pine_feed ? "F/X Scroll  Esc Actions  P PCAP" :
-                  raw_feed ? "F/X Feed Enter AP D STA B Build T Filter V Save" :
-                  filter_list ? "F/X Browse  Enter Toggle  T/Esc Feed" :
-                  station_list ? (vm.raw_session() ? "F/X STA Z/C CH H Hop Enter Open Esc Feed" :
-                                                     "F/X Browse  Enter Open  V Save  Esc Back") :
+                  raw_feed ? "F/X Feed  B Build  T Filter  I Keys" :
+                  filter_list ? "F/X Browse  Enter Toggle  I Keys" :
+                  station_list ? (vm.raw_session() ? "F/X STA  Enter Open  I Keys  Esc Feed" :
+                                                     "F/X STA  Enter Open  D Scan  I Keys") :
                   station_info ? "Esc Actions  P PCAP" :
                   feed ? "F/X Scroll  Esc Operations" : operations ? "F/X Browse  Enter Open  Esc Back" :
                   mode == 3 ? "Esc Operations" : mode == 2 ? "F/X Browse  Enter Operations  Esc AP" :
                   mode == 1 ? "D Security  Esc Operations" :
-                  vm.raw_session() ? "F/X APs  S Find  O Sort  V Save  Enter Open" :
-                  "F/X APs  S Find  O Sort  V Save  Enter Open");
+                  "F/X APs  Enter Open  D Scan  I Keys");
 }
 }

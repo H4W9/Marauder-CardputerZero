@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstddef>
+#include <vector>
 
 namespace view::widgets {
 namespace {
@@ -60,28 +61,6 @@ constexpr std::array<HelpRow, 5> kWifiScanRows = {{
     {"D", "Restart / AP security pages"},
     {"HELP", "Context help"},
 }};
-constexpr std::array<HelpRow, 5> kRawCaptureRows = {{
-    {"Z / C / H", "Tune channel / toggle hopping"},
-    {"B", "Build AP, station, and probe lists"},
-    {"T", "Frame-type filters"},
-    {"ENTER", "Show observed access points"},
-    {"D", "Show observed stations"},
-}};
-constexpr std::array<HelpRow, 5> kBluetoothRows = {{
-    {"B", "Build or pause device list"},
-    {"T", "Advertisement filters"},
-    {"L", "Observed device list"},
-    {"ENTER", "Pause or open selected item"},
-    {"ESC", "Back one level"},
-}};
-constexpr std::array<HelpRow, 5> kRemoteIdRows = {{
-    {"F / X", "Select aircraft, action, or tab"},
-    {"ENTER", "Open aircraft actions"},
-    {"ESC", "Back to actions or map"},
-    {"P", "Start / stop PCAP"},
-    {"HELP", "Close help"},
-}};
-
 constexpr std::array<HelpRow, 5> kTrafficRows = {{
     {"Z / C", "Tune monitor channel"}, {"ESC", "Back to Monitor"}, {"HELP", "Close help"}, {"", ""}, {"", ""}
 }};
@@ -171,19 +150,20 @@ void HelpPopup::build() {
     lv_obj_set_style_pad_ver(page_badge_, 2, 0);
     lv_obj_align(page_badge_, LV_ALIGN_TOP_RIGHT, -10, 7);
 
-    auto* rows = lv_obj_create(panel_);
-    lv_obj_remove_style_all(rows);
-    lv_obj_set_size(rows, 268, 88);
-    lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 35);
-    lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(rows, 1, 0);
-    lv_obj_clear_flag(rows, LV_OBJ_FLAG_SCROLLABLE);
+    rows_panel_ = lv_obj_create(panel_);
+    lv_obj_remove_style_all(rows_panel_);
+    lv_obj_set_size(rows_panel_, 268, 88);
+    lv_obj_align(rows_panel_, LV_ALIGN_TOP_MID, 0, 35);
+    lv_obj_set_flex_flow(rows_panel_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(rows_panel_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(rows_panel_, 1, 0);
+    lv_obj_set_scroll_dir(rows_panel_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(rows_panel_, LV_SCROLLBAR_MODE_ACTIVE);
 
     auto* key_font = assets_.load_standard_font(11);
     auto* action_font = assets_.load_standard_font(12, app::StandardFontWeight::Regular);
     for (auto& widgets : rows_) {
-        widgets.row = lv_obj_create(rows);
+        widgets.row = lv_obj_create(rows_panel_);
         lv_obj_remove_style_all(widgets.row);
         lv_obj_set_size(widgets.row, LV_PCT(100), 16);
         lv_obj_clear_flag(widgets.row, LV_OBJ_FLAG_SCROLLABLE);
@@ -203,7 +183,7 @@ void HelpPopup::build() {
     }
 
     footer_ = lv_label_create(panel_);
-    lv_label_set_text(footer_, "ESC Close   P PCAP   PRSC Screenshot");
+    lv_label_set_text(footer_, "F/X Scroll  I/HELP/ESC Close");
     lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
     auto* footer_font = assets_.load_standard_font(10);
     lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);
@@ -238,6 +218,10 @@ void HelpPopup::hide() {
     }
 }
 
+void HelpPopup::scroll(int direction) {
+    if (visible() && rows_panel_) lv_obj_scroll_by(rows_panel_, 0, direction < 0 ? 34 : -34, LV_ANIM_ON);
+}
+
 bool HelpPopup::visible() const {
     return core_obj_ && lv_obj_is_valid(core_obj_) &&
            !lv_obj_has_flag(core_obj_, LV_OBJ_FLAG_HIDDEN);
@@ -257,21 +241,187 @@ void HelpPopup::update_rows(model::AppPage page) {
     const bool maps = page == model::AppPage::MapPacks;
     const bool remote = page == model::AppPage::RemoteId;
     const bool bluetooth = page == model::AppPage::BluetoothCapture;
-    lv_label_set_text(page_badge_, bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
+    const char* badge = bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
         portal_files ? "PORTAL HTML" : wardrive_files ? "WARDRIVE LOGS" : pcap ? "CAPTURES" : traffic ? "MONITOR" : list ? "MENU" :
         radios ? "RADIO SETUP" : adapters ? "ADAPTERS" : raw_capture ? "RAW FRAMES" :
-        wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU");
-    for (std::size_t i = 0; i < rows_.size(); ++i) {
-        lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
-        const auto& row = bluetooth ? kBluetoothRows[i] : remote ? kRemoteIdRows[i] : maps ? kMapRows[i] :
-            portal_files ? kPortalRows[i] : wardrive_files ? kWardriveFileRows[i] : pcap ? kPcapRows[i] : traffic ? kTrafficRows[i] :
-            list ? kListMenuRows[i] : radios ? kRadioRows[i] : adapters ? kAdapterRows[i] :
-            raw_capture ? kRawCaptureRows[i] : wifi_scan ? kWifiScanRows[i] :
-            diagnostics ? kDiagnosticsRows[i] : kDashboardRows[i];
-        lv_label_set_text(rows_[i].key, row.key);
-        lv_label_set_text(rows_[i].action, row.action);
-        if (list && !*row.key) lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+        wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU";
+    std::vector<HelpRow> entries;
+    const auto use = [&](const auto& source) { entries.assign(source.begin(), source.end()); };
+    if (wifi_scan) {
+        switch (view_model_.wifi_view()) {
+            case 0:
+                badge = "ACCESS POINTS";
+                entries = {{"F / X", "Browse access points"}, {"ENTER", "Open AP operations"},
+                           {"S / O", "Find / sort list"}, {"D", "Start a new scan"},
+                           {"V", "Save observed lists"}, {"P", "Start / stop PCAP"},
+                           {"ESC", "Back to menu"}};
+                if (raw_capture) {
+                    entries.push_back({"Z / C", "Tune supported channel"});
+                    entries.push_back({"H", "Toggle channel hopping"});
+                } else entries.push_back({"C", "Open AP operations"});
+                break;
+            case 7:
+                badge = "RAW FRAMES";
+                entries = {{"F / X", "Scroll frame feed"}, {"Z / C", "Tune supported channel"},
+                           {"H", "Toggle channel hopping"}, {"B", "Toggle list builder"},
+                           {"T", "Frame-type filters"}, {"ENTER", "Observed access points"},
+                           {"D", "Observed stations"}, {"V", "Save observed lists"},
+                           {"P", "Start / stop PCAP"}, {"ESC", "Back to menu"}};
+                break;
+            case 8:
+                badge = "STATIONS";
+                entries = {{"F / X", "Browse stations"}, {"ENTER", "Open station actions"},
+                           {"V", "Save observed lists"}, {"P", "Start / stop PCAP"},
+                           {"ESC", "Back to feed or menu"}};
+                if (raw_capture) {
+                    entries.push_back({"Z / C", "Tune supported channel"});
+                    entries.push_back({"H", "Toggle channel hopping"});
+                } else entries.push_back({"D", "Start a new scan"});
+                break;
+            case 9:
+                badge = "FRAME FILTERS";
+                entries = {{"F / X", "Browse frame types"}, {"ENTER", "Toggle highlighted type"},
+                           {"T / ESC", "Return to frame feed"}, {"B", "Toggle list builder"},
+                           {"V", "Save observed lists"}, {"P", "Start / stop PCAP"}};
+                break;
+            case 11:
+                badge = "PINEAPPLES";
+                entries = {{"F / X", "Browse candidates"}, {"ENTER", "Open device actions"},
+                           {"D", "Start a new scan"}, {"V", "Save observed lists"},
+                           {"P", "Start / stop PCAP"}, {"ESC", "Back to menu"}};
+                break;
+            case 21:
+                badge = "PROBE REQUESTS";
+                entries = {{"F / X", "Browse requests"}, {"D", "Start a new scan"},
+                           {"V", "Save observed lists"}, {"P", "Start / stop PCAP"},
+                           {"ESC", "Back to menu"}};
+                break;
+            case 1: case 3:
+                badge = "DEVICE INFO";
+                entries = {{"F / X", "Browse observed devices"}, {"D", "Cycle AP security pages"},
+                           {"P", "Start / stop PCAP"}, {"ESC", "Back to actions"}};
+                if (view_model_.wifi_view() != 1) entries.erase(entries.begin() + 1);
+                break;
+            case 13: case 23:
+                badge = "DEVICE INFO";
+                entries = {{"P", "Start / stop PCAP"}, {"ESC", "Back to actions"}};
+                break;
+            case 2:
+                badge = "AP CLIENTS";
+                entries = {{"F / X", "Browse clients"}, {"ENTER", "Open client actions"},
+                           {"P", "Start / stop PCAP"}, {"ESC", "Back to AP"}};
+                break;
+            case 4: case 5: case 12: case 22:
+                badge = "DEVICE ACTIONS";
+                entries = {{"F / X", "Browse operations"}, {"ENTER", "Open selected action"},
+                           {"P", "Start / stop PCAP"}, {"ESC", "Back to device list"}};
+                break;
+            case 6: case 15:
+                badge = "TRAFFIC FEED";
+                entries = {{"F / X", "Scroll frames"}, {"P", "Start / stop PCAP"},
+                           {"ESC", "Back to operations"}};
+                break;
+            case 10: case 14:
+                badge = "FOX HUNT";
+                entries = {{"P", "Start / stop PCAP"}, {"ESC", "Back to operations"}};
+                break;
+            case 16: case 19:
+                badge = "TARGETS";
+                entries = {{"F / X", "Browse access points"}, {"ENTER", "Choose targets"},
+                           {"ESC", "Back to menu"}};
+                if (view_model_.wifi_view() == 19) entries.push_back({"D", "Start a new scan"});
+                break;
+            case 17: case 20:
+                badge = "TARGETS";
+                entries = {{"F / X", "Browse targets"}, {"ENTER", "Toggle / confirm"},
+                           {"ESC", "Back"}};
+                break;
+            case 18:
+                badge = "CONFIRM";
+                entries = {{"ENTER", "Send / return"}, {"ESC", "Back to targets"}};
+                break;
+            default: use(kWifiScanRows); break;
+        }
+    } else if (bluetooth) {
+        switch (view_model_.bluetooth_view()) {
+            case 0:
+                badge = "BT FEED";
+                entries = {{"F / X", "Scroll advertisements"}, {"ENTER", "Pause / resume collection"},
+                           {"T", "Advertisement filters"}, {"B", "Toggle list builder"},
+                           {"L", "Observed devices"}, {"D", "Start a new scan"},
+                           {"V", "Save observed lists"}, {"ESC", "Back to menu"}};
+                break;
+            case 1:
+                badge = "BT FILTERS";
+                entries = {{"F / X", "Browse device types"}, {"ENTER", "Toggle filter"},
+                           {"T / ESC", "Return to feed"}, {"B", "Toggle list builder"},
+                           {"L", "Observed devices"}, {"V", "Save observed lists"}};
+                break;
+            case 2:
+                badge = "BT DEVICES";
+                entries = {{"F / X", "Browse devices"}, {"S / O", "Find / sort list"},
+                           {"ENTER", "Open device actions"}, {"D", "Start a new scan"},
+                           {"V", "Save observed lists"}, {"ESC", "Back to menu"}};
+                break;
+            case 3:
+                badge = "BT ACTIONS";
+                entries = {{"F / X", "Browse actions"}, {"ENTER", "Open selected action"},
+                           {"ESC", "Back to devices"}};
+                break;
+            default:
+                badge = view_model_.bluetooth_view() == 5 ? "BT FOX HUNT" : "BT INFO";
+                entries = {{"ESC", "Back to actions"}};
+                break;
+        }
+    } else if (page == model::AppPage::GpsTool) {
+        if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive) {
+            badge = "WARDRIVE";
+            entries = {{"M", "Cycle wardrive views"},
+                       {"ENTER", "Start / stop log"}, {"ESC", "Back to Location"}};
+            if (view_model_.wardrive_view() >= 2) entries.push_back({"F / X", "Scroll channel blocks"});
+            if (view_model_.wardrive_view() == 3) entries.push_back({"Z / C", "Choose radio"});
+        } else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Track) {
+            badge = "GPS TRACK";
+            entries = {{"ENTER", "Start / stop track"}, {"ESC", "Save / back"},
+                       {"P", "Start / stop PCAP"}};
+        } else {
+            badge = "GPS STATUS";
+            entries = {{"ESC", "Back to Location"}, {"P", "Start / stop PCAP"}};
+        }
+    } else if (remote) {
+        badge = view_model_.remote_view() == 0 ? "REMOTE ID MAP" : "AIRCRAFT";
+        if (view_model_.remote_view() == 0)
+            entries = {{"F / X", "Select aircraft"}, {"ENTER", "Open aircraft actions"},
+                       {"D", "Start a new scan"}, {"P", "Start / stop PCAP"},
+                       {"ESC", "Back to Location"}};
+        else if (view_model_.remote_view() == 1)
+            entries = {{"F / X", "Choose action"}, {"ENTER", "Open selected action"},
+                       {"P", "Start / stop PCAP"}, {"ESC", "Back to map"}};
+        else if (view_model_.remote_view() == 2)
+            entries = {{"F / X", "Cycle information tabs"}, {"P", "Start / stop PCAP"},
+                       {"ESC", "Back to actions"}};
+        else entries = {{"P", "Start / stop PCAP"}, {"ESC", "Back to actions"}};
     }
+    else if (maps) use(kMapRows);
+    else if (portal_files) use(kPortalRows);
+    else if (wardrive_files) use(kWardriveFileRows);
+    else if (pcap) use(kPcapRows);
+    else if (traffic) use(kTrafficRows);
+    else if (list) use(kListMenuRows);
+    else if (radios) use(kRadioRows);
+    else if (adapters) use(kAdapterRows);
+    else if (diagnostics) use(kDiagnosticsRows);
+    else use(kDashboardRows);
+    lv_label_set_text(page_badge_, badge);
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        const bool shown = i < entries.size() && entries[i].key[0];
+        if (shown) {
+            lv_label_set_text(rows_[i].key, entries[i].key);
+            lv_label_set_text(rows_[i].action, entries[i].action);
+            lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+        } else lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_scroll_to_y(rows_panel_, 0, LV_ANIM_OFF);
 }
 
 void HelpPopup::apply_theme() {

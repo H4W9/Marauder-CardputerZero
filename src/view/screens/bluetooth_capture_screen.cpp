@@ -164,9 +164,9 @@ void BluetoothCaptureScreen::render() {
     }
     set_key_guide(devices && vm.bluetooth_search_editing() ?
         "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
-        feed ? "F/X Scroll  T Filter  B Build  L List  Enter Pause" :
-        filters ? "F/X Choose  Enter Toggle  Esc Back" :
-        devices ? "F/X Browse  S Find  O Sort  V Save  Enter Actions" :
-        actions ? "F/X Choose  Enter Open  Esc Back" : "Esc Back");
+        feed ? "F/X Scroll  T Filter  B Build  I Keys" :
+        filters ? "F/X Choose  Enter Toggle  I Keys" :
+        devices ? "F/X Browse  Enter Actions  D Scan  I Keys" :
+        actions ? "F/X Choose  Enter Open  I Keys" : "I Keys  Esc Back");
 }
 } // namespace screen

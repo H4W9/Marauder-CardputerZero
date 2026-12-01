@@ -62,8 +62,10 @@ int main() {
     if (menu.depth() != 3 || menu.item_count() != 4 || std::string(menu.title()) != "WiFi > Discover") return 21;
     if (menu.activate() != MarauderMenuAction::OpenWifiScan) return 22;
     menu.next();
+    if (menu.item(1).radio != model::RadioRequirement::Monitor) return 23;
     if (menu.activate() != MarauderMenuAction::OpenStations) return 23;
     menu.next();
+    if (menu.item(2).radio != model::RadioRequirement::Monitor) return 24;
     if (menu.activate() != MarauderMenuAction::OpenProbeRequests) return 24;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenPineapple) return 25;
