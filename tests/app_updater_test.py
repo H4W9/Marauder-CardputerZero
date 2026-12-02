@@ -53,7 +53,7 @@ class UpdaterTest(unittest.TestCase):
                    {"browser_download_url": "https://github.com/justcallmekoko/Marauder-CardputerZero/releases/download/v0.6.87/Marauder_0.6.87_rev1_arm64.deb",
                     "size": 3}, "0" * 64, "notes")
         original_tempdir = tempfile.TemporaryDirectory
-        with patch.object(updater.os, "geteuid", return_value=0), \
+        with patch.object(updater.os, "geteuid", return_value=0, create=True), \
              patch.object(updater, "installed_version", return_value="0.6.86"), \
              patch.object(updater, "latest", return_value=release), \
              patch.object(updater.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")), \
