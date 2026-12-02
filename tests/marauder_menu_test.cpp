@@ -167,7 +167,7 @@ int main() {
     // Device contains hardware, presentation/privacy, files, accounts, activity, and diagnostics.
     select_index(menu, 3);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 6) return 80;
+    if (menu.columns() != 1 || menu.item_count() != 7) return 80;
     if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
     select_index(menu, 1);
     menu.activate();
@@ -195,6 +195,8 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenActivity) return 109;
     select_index(menu, 5);
     if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
+    select_index(menu, 6);
+    if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
 
     // Back restores the selected row in every parent frame.
     if (!menu.back() || menu.selected_index() != 3 || menu.depth() != 1 || menu.back()) return 120;
