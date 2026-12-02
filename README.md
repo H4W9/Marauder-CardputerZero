@@ -11,6 +11,8 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 - Select an internal or USB adapter and inspect its driver, connection state, supported channels, and monitor-mode capability. Raw 802.11 collection requires monitor mode; the app warns before using an adapter with a live connection or hotspot.
 - Discover access points, stations, probe requests, and Wi-Fi Pineapple candidates from raw frames parsed in C++. AP and station details include signal, frame counts, vendor when known, and observed relationship evidence. AP details also interpret advertised security and EAPOL/PMKID sightings. These observations do not prove identity, association, or a usable handshake.
 - **Monitor → Raw Frames** shows a live frame feed with channel tuning or optional hopping, frame-type display filters, and an AP/station/probe list builder. **Traffic Graph** shows packet rate and available busy-airtime data for the selected channel; its Adapter source uses interface counters without monitor mode.
+- **Monitor → Channel Analyzer** sweeps the selected adapter's supported channels and shows the most recent per-channel packet rate. **Channel Summary** shows cumulative frame, beacon, probe, and data counts. Press `M` to switch views, `Enter` to pause or resume, and `D` to start a fresh sweep. Rates are from time spent tuned to each channel, not simultaneous all-channel reception.
+- **Discover → Pwnagotchi** lists matching beacons and their advertised name, version, pwnd count, uptime, and deauth policy. Device actions include an information panel and a name-matched signal view. The beacon MAC is shared, and advertised names and status fields are claims, not proof of device identity. Press `D` to rescan and Space to pause or resume.
 - AP and station actions include information, observed clients where available, a channel-pinned traffic filter, passive Fox hunt, and target PCAP recording. On supported screens, `P` starts or stops all-frame Wi-Fi PCAP recording. The status bar distinguishes all-frame, AP, and station recording. Display filters do not change an all-frame PCAP.
 - **Deauth** and **Channel Switch** require target selection and confirmation, then use bounded transmission. A successful local send does not establish over-air delivery or client behavior. Features marked **Soon** are unavailable.
 
@@ -18,6 +20,7 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 
 - Select an internal or USB controller. **Discover** includes Nearby Devices and filtered Find My, iBeacon, Flipper, Flock, Meta, and serial-module views.
 - **Monitor → Raw Advertisements** shows received LE advertising reports, available field bytes, RSSI, display filters, and an optional device-list builder. Device actions include information and passive Fox hunt.
+- **Monitor → Activity Analyzer** graphs the selected controller's received advertisement reports per second, with a live rate, peak, and most recent device. Press `Enter` to pause or resume and `D` to restart.
 - Device-type labels are candidate classifications based on received evidence. Bluetooth PCAP recording and arbitrary Bluetooth packet transmission are not available.
 
 ### Location, recordings, and files

@@ -342,6 +342,20 @@ void HelpPopup::update_rows(model::AppPage page) {
                 break;
             default: use(kWifiScanRows); break;
         }
+    } else if (page == model::AppPage::WifiChannels) {
+        badge = "WIFI CHANNELS";
+        entries = {{"F / X", "Scroll supported channels"}, {"M", "Analyzer / summary view"},
+                   {"D", "Restart channel sweep"}, {"ENTER", "Pause / resume collection"},
+                   {"P", "Start / stop PCAP"}, {"ESC", "Back to menu"}};
+    } else if (page == model::AppPage::Pwnagotchi) {
+        badge = "PWNAGOTCHI";
+        entries = {{"F / X", "Browse devices or actions"}, {"ENTER", "Open actions / selected action"},
+                   {"D", "Start a new scan"}, {"SPACE", "Pause / resume scan"},
+                   {"P", "Start / stop PCAP"}, {"ESC", "Back one level"}};
+    } else if (page == model::AppPage::BluetoothActivity) {
+        badge = "BT ACTIVITY";
+        entries = {{"ENTER", "Pause / resume collection"}, {"D", "Start a new scan"},
+                   {"ESC", "Back to menu"}};
     } else if (bluetooth) {
         switch (view_model_.bluetooth_view()) {
             case 0:

@@ -33,10 +33,13 @@ const std::vector<Item>& items_for(Id menu) {
         {"Stations", Color::Cyan, Action::OpenStations, Id::Main, false, true, RadioRequirement::Monitor},
         {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pineapple Detector", Color::Yellow, Action::OpenPineapple, Id::Main, false, true, RadioRequirement::Monitor},
+        {"Pwnagotchi", Color::Magenta, Action::OpenPwnagotchi, Id::Main, false, true, RadioRequirement::Monitor},
     };
     static const std::vector<Item> wifi_monitor = {
         {"Raw Frames", Color::Orange, Action::OpenRawCapture, Id::Main, false, true, RadioRequirement::Monitor},
         {"Traffic Graph", Color::Green, Action::OpenTraffic, Id::Main, false, true, RadioRequirement::Selected},
+        {"Channel Analyzer", Color::Cyan, Action::OpenChannelAnalyzer, Id::Main, false, true, RadioRequirement::Monitor},
+        {"Channel Summary", Color::Blue, Action::OpenChannelSummary, Id::Main, false, true, RadioRequirement::Monitor},
     };
     static const std::vector<Item> wifi_attacks = {
         {"Deauth", Color::Red, Action::OpenDeauth, Id::Main, false, true, RadioRequirement::Monitor},
@@ -66,6 +69,7 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> bluetooth_monitor = {
         {"Raw Advertisements", Color::Cyan, Action::OpenBluetoothRaw, Id::Main, false, true, RadioRequirement::Bluetooth},
+        {"Activity Analyzer", Color::Blue, Action::OpenBluetoothAnalyzer, Id::Main, false, true, RadioRequirement::Bluetooth},
     };
     static const std::vector<Item> bluetooth_attacks = {
         {"Advertisement tools", Color::Orange, Action::None, Id::Main, false, false},

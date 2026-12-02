@@ -13,6 +13,9 @@
 #include "activity_screen.h"
 #include "wifi_scan_screen.h"
 #include "traffic_screen.h"
+#include "wifi_channel_screen.h"
+#include "pwnagotchi_screen.h"
+#include "bluetooth_activity_screen.h"
 #include "pcap_files_screen.h"
 #include "recon_sessions_screen.h"
 #include "portal_files_screen.h"
@@ -126,6 +129,21 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::BluetoothCapture:
             load_screen(std::make_unique<screen::BluetoothCaptureScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::BluetoothActivity:
+            load_screen(std::make_unique<screen::BluetoothActivityScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::WifiChannels:
+            load_screen(std::make_unique<screen::WifiChannelScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::Pwnagotchi:
+            load_screen(std::make_unique<screen::PwnagotchiScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

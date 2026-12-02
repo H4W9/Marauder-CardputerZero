@@ -59,7 +59,7 @@ int main() {
         std::string(menu.item(1).label) != "Monitor" || std::string(menu.item(2).label) != "Attacks" ||
         std::string(menu.item(3).label) != "Setup") return 20;
     menu.activate();
-    if (menu.depth() != 3 || menu.item_count() != 4 || std::string(menu.title()) != "WiFi > Discover") return 21;
+    if (menu.depth() != 3 || menu.item_count() != 5 || std::string(menu.title()) != "WiFi > Discover") return 21;
     if (menu.activate() != MarauderMenuAction::OpenWifiScan) return 22;
     menu.next();
     if (menu.item(1).radio != model::RadioRequirement::Monitor) return 23;
@@ -69,12 +69,18 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenProbeRequests) return 24;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenPineapple) return 25;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenPwnagotchi) return 25;
     menu.back();
     select_index(menu, 1);
     menu.activate();
-    if (menu.item_count() != 2 || menu.activate() != MarauderMenuAction::OpenRawCapture) return 24;
+    if (menu.item_count() != 4 || menu.activate() != MarauderMenuAction::OpenRawCapture) return 24;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenTraffic) return 25;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenChannelAnalyzer) return 25;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenChannelSummary) return 25;
     menu.back();
     select_index(menu, 2);
     menu.activate();
@@ -123,8 +129,11 @@ int main() {
     if (menu.selected_index() != 0) return 52;
     select_index(menu, 1);
     menu.activate();
-    if (menu.item_count() != 1 || menu.item(0).radio != model::RadioRequirement::Bluetooth ||
+    if (menu.item_count() != 2 || menu.item(0).radio != model::RadioRequirement::Bluetooth ||
         menu.activate() != MarauderMenuAction::OpenBluetoothRaw) return 53;
+    menu.next();
+    if (menu.item(1).radio != model::RadioRequirement::Bluetooth ||
+        menu.activate() != MarauderMenuAction::OpenBluetoothAnalyzer) return 53;
     menu.back();
     select_index(menu, 2);
     menu.activate();
