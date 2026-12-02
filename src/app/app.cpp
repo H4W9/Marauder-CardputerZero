@@ -428,6 +428,12 @@ private:
             if (action == NavigationAction::Primary) { view_model_.refresh_diagnostics(); return true; }
             if (action == NavigationAction::Details) { view_model_.toggle_system_info_details(); return true; }
         }
+        if (view_model_.current_page() == model::AppPage::Updates) {
+            if (action == NavigationAction::Previous) { view_model_.move_update_notes(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.move_update_notes(1); return true; }
+            if (key == 'd' || key == 'D') { view_model_.check_updates(); return true; }
+            if (key == LV_KEY_ENTER) { view_model_.select_update(); return true; }
+        }
         if (view_model_.current_page() == model::AppPage::BluetoothCapture) {
             if ((key == 'd' || key == 'D') &&
                 (view_model_.bluetooth_view() == 0 || view_model_.bluetooth_view() == 2)) {

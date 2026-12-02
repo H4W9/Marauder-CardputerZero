@@ -266,6 +266,7 @@ void BaseModel::toggle_page() {
         case AppPage::CredentialImport:
         case AppPage::ReconSessions:
         case AppPage::Activity:
+        case AppPage::Updates:
         case AppPage::Diagnostics:
             current_page_ = AppPage::Dashboard;
             break;

@@ -188,6 +188,7 @@ BaseViewModel::~BaseViewModel() {
     if (credential_inspect_job_.valid()) credential_inspect_job_.wait();
     if (credential_import_job_.valid()) credential_import_job_.wait();
     if (credential_check_job_.valid()) credential_check_job_.wait();
+    if (update_job_.valid()) update_job_.wait();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     gps_log_.stop();
@@ -238,6 +239,47 @@ void BaseViewModel::show_diagnostics_page() {
     refresh_diagnostics();
     model_.set_current_page(model::AppPage::Diagnostics);
     publish_navigation();
+}
+void BaseViewModel::show_updates_page() {
+    stop_wifi_capture();
+    model_.set_current_page(model::AppPage::Updates);
+    publish_navigation();
+    check_updates();
+}
+void BaseViewModel::check_updates() {
+    if (update_job_.valid()) return;
+    update_confirm_ = false;
+    update_note_offset_ = 0;
+    update_result_ = {"checking", {}, {}, "Checking releases...", {}};
+    update_generation_.set(update_generation_.value() + 1);
+    try { update_job_ = std::async(std::launch::async, platform::update::check); }
+    catch (const std::system_error&) { update_result_ = {"error", {}, {}, "Could not start update check", {}}; }
+}
+void BaseViewModel::select_update() {
+    if (update_job_.valid() || update_result_.state != "available") return;
+    if (!update_confirm_) {
+        update_confirm_ = true;
+    } else {
+        update_confirm_ = false;
+        update_installing_ = true;
+        update_result_.message = "Downloading and installing...";
+        try { update_job_ = std::async(std::launch::async, platform::update::install); }
+        catch (const std::system_error&) {
+            update_installing_ = false;
+            update_result_.message = "Could not start installer";
+        }
+    }
+    update_generation_.set(update_generation_.value() + 1);
+}
+void BaseViewModel::move_update_notes(int direction) {
+    if (direction > 0 && update_note_offset_ + 1 < update_result_.notes.size()) ++update_note_offset_;
+    if (direction < 0 && update_note_offset_) --update_note_offset_;
+    update_generation_.set(update_generation_.value() + 1);
+}
+std::string BaseViewModel::update_notes_window() const {
+    if (update_result_.notes.empty()) return "No release notes available.";
+    return "Release notes " + std::to_string(update_note_offset_ + 1) + "/" +
+        std::to_string(update_result_.notes.size()) + "\n" + update_result_.notes[update_note_offset_];
 }
 void BaseViewModel::show_adapters_page() {
     bluetooth_session_.stop();
@@ -2400,6 +2442,9 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenDiagnostics:
             show_diagnostics_page();
             break;
+        case Action::OpenUpdates:
+            show_updates_page();
+            break;
         case model::MarauderMenuAction::OpenActivity:
             model_.set_current_page(model::AppPage::Activity);
             publish_navigation();
@@ -3700,6 +3745,23 @@ void BaseViewModel::request_quit() { quit_requested_subject_.set(true); }
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->update_job_.valid() &&
+            self->update_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto previous = self->update_result_;
+            try { self->update_result_ = self->update_job_.get(); }
+            catch (const std::exception&) { self->update_result_ = {"error", {}, {}, "Update operation failed", {}}; }
+            if (self->update_installing_) {
+                self->update_result_.notes = previous.notes;
+                self->update_result_.latest = previous.latest;
+                self->update_result_.current = self->update_result_.state == "installed" ?
+                    previous.latest : previous.current;
+                if (self->update_result_.state == "installed")
+                    self->update_result_.message = "Installed. Exit and reopen Marauder.";
+            }
+            self->update_installing_ = false;
+            self->update_note_offset_ = 0;
+            self->update_generation_.set(self->update_generation_.value() + 1);
+        }
         if (self->recon_job_.valid() &&
             self->recon_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             ReconJobResult result;

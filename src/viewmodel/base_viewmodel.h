@@ -32,6 +32,7 @@
 #include "map_packs.h"
 #include "portal_storage.h"
 #include "recon_session.h"
+#include "app_update.h"
 
 #include <algorithm>
 #include <atomic>
@@ -442,6 +443,15 @@ public:
     void previous_system_info_page();
     void next_system_info_page();
     void toggle_system_info_details();
+    void show_updates_page();
+    void check_updates();
+    void select_update();
+    void move_update_notes(int direction);
+    bool update_busy() const { return update_job_.valid(); }
+    bool update_confirming() const { return update_confirm_; }
+    const platform::update::Result& update_result() const { return update_result_; }
+    std::string update_notes_window() const;
+    lv_subject_t* update_subject() { return update_generation_.native(); }
     const auto& adapter_error() const { return adapter_error_; }
     const auto& adapters() const { return adapters_; }
     std::size_t adapter_cursor() const { return highlighted_adapter_; }
@@ -760,6 +770,12 @@ private:
     std::future<platform::portal::CredentialImportResult> credential_import_job_;
     void start_credential_inspection();
     model::SystemInfoModel system_info_;
+    platform::update::Result update_result_;
+    std::future<platform::update::Result> update_job_;
+    reactive::IntSubject update_generation_{0};
+    std::size_t update_note_offset_{};
+    bool update_confirm_{};
+    bool update_installing_{};
     platform::diagnostics::Snapshot diagnostics_snapshot_;
     std::vector<platform::wireless::AdapterInfo> adapters_;
     std::string adapter_error_;
