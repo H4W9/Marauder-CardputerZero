@@ -75,7 +75,8 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, DeleteMap, DeletePcap, DeletePortal,
+    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters,
+                              StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
     std::string pending_portal_name_;
@@ -134,6 +135,9 @@ private:
                 if (key == LV_KEY_ENTER) {
                     if (dialog_action_ == DialogAction::Exit) view_model_.request_quit();
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
+                    else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
+                    else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
+                    else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
                     else if (dialog_action_ == DialogAction::DeletePcap || dialog_action_ == DialogAction::DeletePortal ||
                              dialog_action_ == DialogAction::DeleteWardrive || dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
@@ -357,10 +361,54 @@ private:
                 const auto index = view_model_.marauder_menu_selected_index();
                 const auto& item = view_model_.marauder_menu_item(index);
                 using Action = model::MarauderMenuAction;
+                uint32_t bluetooth_filter{};
+                switch (item.action) {
+                    case Action::OpenBluetoothFindMy: bluetooth_filter = platform::ble::bit(platform::ble::Kind::FindMy); break;
+                    case Action::OpenBluetoothIBeacon: bluetooth_filter = platform::ble::bit(platform::ble::Kind::IBeacon); break;
+                    case Action::OpenBluetoothFlipper: bluetooth_filter = platform::ble::bit(platform::ble::Kind::Flipper); break;
+                    case Action::OpenBluetoothFlock: bluetooth_filter = platform::ble::bit(platform::ble::Kind::Flock); break;
+                    case Action::OpenBluetoothMeta: bluetooth_filter = platform::ble::bit(platform::ble::Kind::Meta); break;
+                    case Action::OpenBluetoothSerial: bluetooth_filter = platform::ble::bit(platform::ble::Kind::SerialModule); break;
+                    default: break;
+                }
+                const bool bluetooth_item = item.radio == model::RadioRequirement::Bluetooth;
                 const bool cached = (item.action == Action::OpenWifiScan && !view_model_.wifi_items().empty()) ||
                                     (item.action == Action::OpenStations && !view_model_.stations().empty()) ||
                                     (item.action == Action::OpenProbeRequests && !view_model_.probe_requests().empty()) ||
-                                    (item.action == Action::OpenPineapple && !view_model_.pineapple_items().empty());
+                                    (item.action == Action::OpenPineapple && !view_model_.pineapple_items().empty()) ||
+                                    (item.action == Action::OpenRemoteId && view_model_.remote_count() != 0) ||
+                                    (bluetooth_item && view_model_.bluetooth_cached(bluetooth_filter,
+                                        item.action == Action::OpenBluetoothDevices));
+                if (item.action == Action::OpenRemoteId && !cached) {
+                    const auto wifi = view_model_.collection_warning(model::RadioRequirement::Monitor);
+                    const auto bluetooth = view_model_.bluetooth_collection_warning();
+                    if (wifi.empty() && bluetooth.empty()) view_model_.marauder_menu_activate();
+                    else if (wifi.empty() || bluetooth.empty())
+                        show_confirmation(wifi.empty() ? bluetooth + "\nScan WiFi only?" :
+                            wifi + "\nScan Bluetooth only?",
+                            "Enter Continue", DialogAction::StartAvailableCollection);
+                    else show_confirmation(wifi + "\nBluetooth also unavailable",
+                                           "Enter WiFi Setup", DialogAction::OpenAdapters);
+                    return true;
+                }
+                if (item.action == Action::OpenWardrive) {
+                    const auto wifi = view_model_.wardrive_wifi_warning();
+                    const auto bluetooth = view_model_.bluetooth_collection_warning();
+                    if (wifi.empty() && bluetooth.empty()) view_model_.marauder_menu_activate();
+                    else if (wifi.empty() || bluetooth.empty())
+                        show_confirmation(wifi.empty() ? bluetooth + "\nWardrive WiFi only?" :
+                            wifi + "\nWardrive Bluetooth only?",
+                            "Enter Continue", DialogAction::StartAvailableCollection);
+                    else show_confirmation(wifi + "\nBluetooth also unavailable",
+                                           "Enter WiFi Setup", DialogAction::OpenAdapters);
+                    return true;
+                }
+                if (bluetooth_item) {
+                    const auto warning = cached ? std::string{} : view_model_.bluetooth_collection_warning();
+                    if (warning.empty()) view_model_.marauder_menu_activate();
+                    else show_confirmation(warning, "Enter BT Setup", DialogAction::OpenBluetoothAdapters);
+                    return true;
+                }
                 const auto warning = cached ? std::string{} : view_model_.collection_warning(
                     item.action == Action::OpenTraffic ? view_model_.traffic_requirement() : item.radio);
                 if (warning.empty()) view_model_.marauder_menu_activate();
@@ -551,7 +599,16 @@ private:
 
         if (view_model_.current_page() == model::AppPage::RemoteId) {
             if ((key == 'd' || key == 'D') && view_model_.remote_view() == 0) {
-                view_model_.restart_remote_id_scan(); return true;
+                const auto wifi = view_model_.collection_warning(model::RadioRequirement::Monitor);
+                const auto bluetooth = view_model_.bluetooth_collection_warning();
+                if (wifi.empty() && bluetooth.empty()) view_model_.restart_remote_id_scan();
+                else if (wifi.empty() || bluetooth.empty())
+                    show_confirmation(wifi.empty() ? bluetooth + "\nRestart WiFi only?" :
+                        wifi + "\nRestart Bluetooth only?",
+                        "Enter Continue", DialogAction::RestartRemoteId);
+                else show_confirmation(wifi + "\nBluetooth also unavailable",
+                                       "Enter WiFi Setup", DialogAction::OpenAdapters);
+                return true;
             }
             if (action == NavigationAction::Previous) { view_model_.remote_move(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.remote_move(1); return true; }
@@ -599,7 +656,11 @@ private:
             if (view_model_.traffic_can_tune()) view_model_.step_traffic_channel(action == NavigationAction::Back ? -1 : 1);
             else if (view_model_.pcap_pinned_frequency())
                 toast_->show("Stop target PCAP to tune", view::widgets::ToastTone::Warning, 3200);
-            else show_confirmation("Enable monitor mode to tune channels", "Enter Adapters", DialogAction::OpenAdapters);
+            else {
+                const auto warning = view_model_.collection_warning(model::RadioRequirement::Monitor);
+                show_confirmation(warning.empty() ? "Enable monitor mode to tune channels" : warning,
+                                  "Enter Adapters", DialogAction::OpenAdapters);
+            }
             return true;
         }
         if (view_model_.current_page() == model::AppPage::WifiScan) {

@@ -401,7 +401,8 @@ public:
     bool traffic_monitor_source() const { return model_.traffic_monitor_source(); }
     bool traffic_can_tune() const {
         return !pcap_pinned_frequency() && !monitor_job_.valid() && !monitor_owner_.empty() &&
-               monitor_owner_ == model_.selected_adapter_id();
+               monitor_owner_ == model_.selected_adapter_id() &&
+               collection_warning(model::RadioRequirement::Monitor).empty();
     }
     unsigned pcap_pinned_frequency() const {
         const auto& filter = pcap_capture_.filter();
@@ -409,6 +410,8 @@ public:
             static_cast<unsigned>(filter.frequency_mhz) : 0;
     }
     std::string tune_traffic_channel(unsigned mhz) {
+        const auto warning = collection_warning(model::RadioRequirement::Monitor);
+        if (!warning.empty()) return warning;
         return monitor_session_for(model_.selected_adapter_id()).tune(mhz);
     }
     int take_traffic_step() { int step = traffic_step_; traffic_step_ = 0; return step; }
@@ -430,6 +433,9 @@ public:
     std::size_t credential_length() const { return credential_input_.size(); }
     void credential_key(uint32_t key);
     std::string collection_warning(model::RadioRequirement requirement) const;
+    std::string bluetooth_collection_warning() const;
+    std::string wardrive_wifi_warning() const;
+    bool bluetooth_cached(uint32_t filter, bool device_list) const;
     void marauder_menu_activate();
     bool marauder_menu_back();
     void refresh_diagnostics();
@@ -840,6 +846,8 @@ private:
     std::vector<platform::wireless::ProbeRequestObservation> incoming_probe_requests_;
     std::thread wifi_scan_thread_;
     std::vector<unsigned> wifi_frequencies_;
+    std::vector<unsigned> remote_scan_frequencies_;
+    std::size_t remote_hop_index_{};
     std::future<std::string> wifi_hop_job_;
     std::size_t wifi_hop_index_{};
     unsigned wifi_tuned_frequency_{};

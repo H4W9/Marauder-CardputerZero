@@ -94,7 +94,7 @@ enum class MarauderMenuColor {
     Yellow,
 };
 
-enum class RadioRequirement { None, Selected, Managed, Monitor };
+enum class RadioRequirement { None, Selected, Managed, Monitor, Bluetooth };
 
 struct MarauderMenuItem {
     const char* label;
