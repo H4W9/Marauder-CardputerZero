@@ -31,6 +31,7 @@ enum class AppPage {
     CredentialImport,
     ReconSessions,
     Activity,
+    Updates,
 };
 
 std::string saved_gps_id();

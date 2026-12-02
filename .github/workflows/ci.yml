@@ -3,6 +3,9 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -44,8 +47,9 @@ jobs:
 
       - name: Check Bluetooth discovery helper
         run: |
-          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/wardrive-upload
+          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/wardrive-upload src/platform/helpers/app-updater
           python3 tests/wardrive_upload_test.py
+          python3 tests/app_updater_test.py
 
       - name: Validate store manifest
         run: cmake -P .agents/skills/cardputerzero-package-release/scripts/validate_app_builder.cmake
@@ -88,6 +92,7 @@ jobs:
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-session"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/ble-hci-monitor"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/wardrive-upload"
+          test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/app-updater"
           test -f "$RUNNER_TEMP/marauder-payload/usr/share/APPLaunch/share/images/marauder-icon-v2.png"
           grep -Fqx 'Icon=share/images/marauder-icon-v2.png' "$RUNNER_TEMP/marauder-payload/usr/share/APPLaunch/applications/marauder_cardputerzero.desktop"
           visudo -cf "$RUNNER_TEMP/marauder-payload/usr/share/marauder_cardputerzero/marauder-monitor.sudoers"
@@ -107,3 +112,29 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 14
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop-build, arm64-package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download package
+        uses: actions/download-artifact@v4
+        with:
+          name: marauder-cardputerzero-arm64-${{ github.sha }}
+          path: dist
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$(sed -n 's/^project(marauder_cardputerzero VERSION \([^ ]*\).*/\1/p' CMakeLists.txt)" = "$version"
+          test "$(python3 -c 'import json; print(json.load(open("app-builder.json"))["version"])')" = "$version"
+          package="dist/Marauder_${version}_rev1_arm64.deb"
+          test -s "$package"
+          sha256sum -c "$package.sha256"
+          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" --generate-notes --verify-tag

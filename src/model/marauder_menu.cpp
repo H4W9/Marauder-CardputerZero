@@ -90,6 +90,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Accounts & Uploads", Color::Magenta, Action::None, Id::Accounts, true, true},
         {"Activity", Color::Orange, Action::OpenActivity, Id::Main, false, true},
         {"System Info", Color::Purple, Action::OpenDiagnostics, Id::Main, false, true},
+        {"App Updates", Color::Cyan, Action::OpenUpdates, Id::Main, false, true},
     };
     static const std::vector<Item> wardrive_settings = {
         {"Channel dwell", Color::Green, Action::CycleWardriveDwell, Id::Main, false, true},

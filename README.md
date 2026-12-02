@@ -47,7 +47,7 @@ sudo apt install ./Marauder_*_arm64.deb
 
 Open **APPLaunch → Marauder**. The package declares its runtime dependencies so `apt` can install any that are missing. The local user must be in the `sudo` group for the restricted Wi-Fi monitor and passive Bluetooth helpers.
 
-To update, exit Marauder, verify the newer package, install it with the same command, and reopen the app. User settings, captures, GPS logs, and maps in the home directory are outside the application package. See the [installation guide](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Install-and-Update) for details.
+For published releases, open **Device → App Updates**. The screen checks the latest release, shows its notes, and offers a confirmed install when the version is newer. Keep the Cardputer connected to the internet and powered during installation, then exit and reopen Marauder. Press `D` to check again. This uses the versioned ARM64 package attached to a GitHub Release; short-lived CI test artifacts do not appear as updates. If no release is published yet, use the manual package method above. User settings, captures, GPS logs, and maps in the home directory are outside the application package. See the [installation guide](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Install-and-Update) for details.
 
 ## Build from source
 
