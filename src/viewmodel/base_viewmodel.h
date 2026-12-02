@@ -21,6 +21,8 @@
 #include "radio_power.h"
 #include "ble_classify.h"
 #include "raw_wifi.h"
+#include "channel_activity.h"
+#include "pwnagotchi_wifi.h"
 #include "pineapple_wifi.h"
 #include "deauth_attack.h"
 #include "csa_attack.h"
@@ -258,6 +260,29 @@ public:
     void show_adapters_page();
     void show_wifi_scan_page();
     void show_raw_capture_page();
+    void show_channel_page(bool summary);
+    void toggle_channel_view();
+    bool channel_summary() const { return channel_summary_; }
+    void scroll_channel_rows(int direction);
+    std::size_t channel_row_offset() const { return channel_row_offset_; }
+    std::vector<platform::wireless::ChannelActivity> channel_activity() const {
+        return channel_activity_.snapshot(lv_tick_get());
+    }
+    void restart_channel_scan();
+    void toggle_channel_scan();
+    void show_pwnagotchi_page();
+    void move_pwnagotchi(int direction);
+    void pwnagotchi_select();
+    void pwnagotchi_back();
+    void restart_pwnagotchi_scan();
+    void toggle_pwnagotchi_scan();
+    bool pwnagotchi_detail() const { return pwnagotchi_view_ == 2; }
+    unsigned pwnagotchi_view() const { return pwnagotchi_view_; }
+    std::size_t pwnagotchi_action_cursor() const { return pwnagotchi_action_cursor_; }
+    const model::FoxHunt& pwnagotchi_fox() const { return pwnagotchi_fox_; }
+    std::size_t pwnagotchi_cursor() const { return pwnagotchi_cursor_; }
+    const auto& pwnagotchi_items() const { return pwnagotchi_items_; }
+    void show_bluetooth_activity_page();
     struct BluetoothRecord {
         platform::BluetoothObservation observation;
         platform::ble::Classification classification;
@@ -822,6 +847,12 @@ private:
     std::atomic<uint64_t> raw_frames_seen_{0};
     std::atomic<bool> wifi_list_builder_{true};
     bool raw_session_{};
+    bool channel_session_{}, channel_summary_{}, pwnagotchi_session_{};
+    unsigned pwnagotchi_view_{}; // 0 devices, 1 actions, 2 information, 3 fox hunt
+    std::size_t channel_row_offset_{}, pwnagotchi_cursor_{}, pwnagotchi_action_cursor_{};
+    model::FoxHunt pwnagotchi_fox_;
+    platform::wireless::ChannelActivityStore channel_activity_;
+    std::vector<platform::wireless::PwnagotchiObservation> pwnagotchi_items_;
     bool raw_auto_hop_{};
     std::size_t raw_channel_index_{};
     bool remote_session_{};
@@ -860,6 +891,8 @@ private:
     std::vector<platform::remote_id::Packet> incoming_remote_;
     std::vector<platform::wireless::PineappleObservation> incoming_pineapple_;
     std::vector<platform::wireless::ProbeRequestObservation> incoming_probe_requests_;
+    std::vector<platform::wireless::PwnagotchiObservation> incoming_pwnagotchi_;
+    std::unordered_map<unsigned, platform::wireless::ChannelActivity> incoming_channel_counts_;
     std::thread wifi_scan_thread_;
     std::vector<unsigned> wifi_frequencies_;
     std::vector<unsigned> remote_scan_frequencies_;

@@ -32,6 +32,9 @@ enum class AppPage {
     ReconSessions,
     Activity,
     Updates,
+    WifiChannels,
+    Pwnagotchi,
+    BluetoothActivity,
 };
 
 std::string saved_gps_id();

@@ -254,6 +254,9 @@ void BaseModel::toggle_page() {
             current_page_ = AppPage::Diagnostics;
             break;
         case AppPage::Traffic:
+        case AppPage::WifiChannels:
+        case AppPage::Pwnagotchi:
+        case AppPage::BluetoothActivity:
         case AppPage::RadioSetup:
         case AppPage::BluetoothAdapters:
         case AppPage::PcapFiles:
