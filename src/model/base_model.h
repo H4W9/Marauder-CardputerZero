@@ -35,6 +35,8 @@ enum class AppPage {
     WifiChannels,
     Pwnagotchi,
     BluetoothActivity,
+    EvilPortal,
+    PortalCredentials,
 };
 
 std::string saved_gps_id();

@@ -14,6 +14,7 @@
 #include <linux/fs.h>
 #include <sstream>
 #include <set>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
@@ -209,6 +210,44 @@ Fd open_local_directory(const Paths& paths, bool create) {
     return current;
 }
 
+Fd open_capture_directory(const Paths& paths, bool* missing = nullptr) {
+    if (missing) *missing = false;
+    const auto home = configured_home(paths);
+    if (home.empty()) return {};
+    Fd current(::open(home.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!current) return {};
+    for (const char* component : {"Documents", "Marauder", "credentials"}) {
+        const int next = ::openat(current.get(), component,
+                                  O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (next < 0) {
+            const int open_error = errno;
+            if (missing && open_error == ENOENT) {
+                struct stat status {};
+                if (::fstatat(current.get(), component, &status, AT_SYMLINK_NOFOLLOW) != 0 &&
+                    errno == ENOENT) *missing = true;
+            }
+            errno = open_error;
+            return {};
+        }
+        current = Fd(next);
+    }
+    return current;
+}
+
+bool credential_capture_name(const std::string& name) {
+    constexpr std::string_view prefix = "evil-portal-";
+    constexpr std::string_view suffix = ".jsonl";
+    if (name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0 ||
+        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0 ||
+        fs::path(name).filename() != name || name.find('\0') != std::string::npos) return false;
+    const auto body = std::string_view(name).substr(
+        prefix.size(), name.size() - prefix.size() - suffix.size());
+    return std::all_of(body.begin(), body.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '-';
+    });
+}
+
 void cleanup_worker_temps(pid_t pid, const Paths& paths = {}) {
     Fd directory = open_local_directory(paths, false);
     if (!directory) return;
@@ -314,6 +353,196 @@ bool same_file(const struct stat& before, const struct stat& after) {
            before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
 }
 
+constexpr std::size_t kMaxCredentialCaptureLineBytes = 256 * 1024;
+
+bool valid_utf8(std::string_view value) {
+    for (std::size_t i = 0; i < value.size();) {
+        const auto first = static_cast<unsigned char>(value[i]);
+        if (first < 0x80) { ++i; continue; }
+        std::size_t length{};
+        std::uint32_t codepoint{};
+        if (first >= 0xc2 && first <= 0xdf) { length = 2; codepoint = first & 0x1fU; }
+        else if (first >= 0xe0 && first <= 0xef) { length = 3; codepoint = first & 0x0fU; }
+        else if (first >= 0xf0 && first <= 0xf4) { length = 4; codepoint = first & 0x07U; }
+        else return false;
+        if (i + length > value.size()) return false;
+        for (std::size_t offset = 1; offset < length; ++offset) {
+            const auto next = static_cast<unsigned char>(value[i + offset]);
+            if ((next & 0xc0U) != 0x80U) return false;
+            codepoint = (codepoint << 6U) | (next & 0x3fU);
+        }
+        if ((length == 3 && codepoint < 0x800U) ||
+            (length == 4 && codepoint < 0x10000U) ||
+            (codepoint >= 0xd800U && codepoint <= 0xdfffU) || codepoint > 0x10ffffU)
+            return false;
+        i += length;
+    }
+    return true;
+}
+
+class CaptureJsonParser {
+public:
+    explicit CaptureJsonParser(std::string_view input) : input_(input) {}
+
+    bool parse(CredentialCaptureEntry& entry) {
+        if (!consume('{')) return false;
+        bool timestamp = false, client = false, fields = false;
+        skip_space();
+        if (peek('}')) return false;
+        while (true) {
+            std::string key;
+            if (!string(key, 32) || !consume(':')) return false;
+            if (key == "timestamp") {
+                if (timestamp || !string(entry.timestamp, 128)) return false;
+                timestamp = true;
+            } else if (key == "client") {
+                if (client || !string(entry.client, 64)) return false;
+                client = true;
+            } else if (key == "fields") {
+                if (fields || !field_object(entry.fields)) return false;
+                fields = true;
+            } else {
+                return false;
+            }
+            skip_space();
+            if (consume('}')) break;
+            if (!consume(',')) return false;
+        }
+        skip_space();
+        return position_ == input_.size() && timestamp && client && fields &&
+               !entry.timestamp.empty() && !entry.client.empty() && !entry.fields.empty();
+    }
+
+private:
+    void skip_space() {
+        while (position_ < input_.size() &&
+               (input_[position_] == ' ' || input_[position_] == '\t' ||
+                input_[position_] == '\n' || input_[position_] == '\r')) ++position_;
+    }
+
+    bool peek(char wanted) {
+        skip_space();
+        return position_ < input_.size() && input_[position_] == wanted;
+    }
+
+    bool consume(char wanted) {
+        skip_space();
+        if (position_ >= input_.size() || input_[position_] != wanted) return false;
+        ++position_;
+        return true;
+    }
+
+    bool hex4(std::uint32_t& value) {
+        if (position_ + 4 > input_.size()) return false;
+        value = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            const unsigned char c = input_[position_++];
+            value <<= 4U;
+            if (c >= '0' && c <= '9') value |= c - '0';
+            else if (c >= 'a' && c <= 'f') value |= c - 'a' + 10U;
+            else if (c >= 'A' && c <= 'F') value |= c - 'A' + 10U;
+            else return false;
+        }
+        return true;
+    }
+
+    static bool append_codepoint(std::string& output, std::uint32_t codepoint) {
+        if (codepoint <= 0x7fU) output.push_back(static_cast<char>(codepoint));
+        else if (codepoint <= 0x7ffU) {
+            output.push_back(static_cast<char>(0xc0U | (codepoint >> 6U)));
+            output.push_back(static_cast<char>(0x80U | (codepoint & 0x3fU)));
+        } else if (codepoint <= 0xffffU && !(codepoint >= 0xd800U && codepoint <= 0xdfffU)) {
+            output.push_back(static_cast<char>(0xe0U | (codepoint >> 12U)));
+            output.push_back(static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3fU)));
+            output.push_back(static_cast<char>(0x80U | (codepoint & 0x3fU)));
+        } else if (codepoint <= 0x10ffffU) {
+            output.push_back(static_cast<char>(0xf0U | (codepoint >> 18U)));
+            output.push_back(static_cast<char>(0x80U | ((codepoint >> 12U) & 0x3fU)));
+            output.push_back(static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3fU)));
+            output.push_back(static_cast<char>(0x80U | (codepoint & 0x3fU)));
+        } else return false;
+        return true;
+    }
+
+    bool string(std::string& output, std::size_t maximum) {
+        skip_space();
+        if (position_ >= input_.size() || input_[position_++] != '"') return false;
+        output.clear();
+        while (position_ < input_.size()) {
+            const unsigned char c = input_[position_++];
+            if (c == '"') return output.size() <= maximum && valid_utf8(output);
+            if (c < 0x20U) return false;
+            if (c != '\\') {
+                output.push_back(static_cast<char>(c));
+            } else {
+                if (position_ >= input_.size()) return false;
+                const char escape = input_[position_++];
+                switch (escape) {
+                case '"': output.push_back('"'); break;
+                case '\\': output.push_back('\\'); break;
+                case '/': output.push_back('/'); break;
+                case 'b': output.push_back('\b'); break;
+                case 'f': output.push_back('\f'); break;
+                case 'n': output.push_back('\n'); break;
+                case 'r': output.push_back('\r'); break;
+                case 't': output.push_back('\t'); break;
+                case 'u': {
+                    std::uint32_t codepoint{};
+                    if (!hex4(codepoint)) return false;
+                    if (codepoint >= 0xd800U && codepoint <= 0xdbffU) {
+                        if (position_ + 2 > input_.size() || input_[position_] != '\\' ||
+                            input_[position_ + 1] != 'u') return false;
+                        position_ += 2;
+                        std::uint32_t low{};
+                        if (!hex4(low) || low < 0xdc00U || low > 0xdfffU) return false;
+                        codepoint = 0x10000U + ((codepoint - 0xd800U) << 10U) + (low - 0xdc00U);
+                    } else if (codepoint >= 0xdc00U && codepoint <= 0xdfffU) return false;
+                    if (!append_codepoint(output, codepoint)) return false;
+                    break;
+                }
+                default: return false;
+                }
+            }
+            if (output.size() > maximum) return false;
+        }
+        return false;
+    }
+
+    bool field_object(std::vector<CredentialCaptureField>& fields) {
+        if (!consume('{')) return false;
+        std::set<std::string> names;
+        skip_space();
+        if (consume('}')) return true;
+        while (true) {
+            std::string name;
+            if (!string(name, 128) || name.empty() || !names.insert(name).second ||
+                !consume(':') || !consume('[')) return false;
+            skip_space();
+            if (!consume(']')) {
+                while (true) {
+                    std::string value;
+                    if (!string(value, 4096) || fields.size() >= kMaxCredentialCaptureFields)
+                        return false;
+                    fields.push_back({name, std::move(value)});
+                    if (consume(']')) break;
+                    if (!consume(',')) return false;
+                }
+            }
+            if (consume('}')) break;
+            if (!consume(',')) return false;
+        }
+        return true;
+    }
+
+    std::string_view input_;
+    std::size_t position_{};
+};
+
+bool parse_capture_line(std::string_view line, CredentialCaptureEntry& entry) {
+    return !line.empty() && line.size() <= kMaxCredentialCaptureLineBytes &&
+           CaptureJsonParser(line).parse(entry);
+}
+
 bool pcap_name(const std::string& name) {
     if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos ||
         name.find('\0') != std::string::npos || fs::path(name).filename() != name)
@@ -366,6 +595,15 @@ Fd open_pcap_export_directory(int root_fd, bool create) {
     if (!marauder) return {};
     return create ? open_or_create_directory_at(marauder.get(), "pcap") :
         Fd(::openat(marauder.get(), "pcap", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+}
+
+Fd open_credential_export_directory(int root_fd, bool create) {
+    auto marauder = create ? open_or_create_directory_at(root_fd, "Marauder") :
+        Fd(::openat(root_fd, "Marauder", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (!marauder) return {};
+    return create ? open_or_create_directory_at(marauder.get(), "credentials") :
+        Fd(::openat(marauder.get(), "credentials",
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
 }
 
 void cleanup_pcap_export_temps(const UsbMount& mount, const Paths& paths, pid_t pid) {
@@ -959,6 +1197,282 @@ fs::path local_directory(const Paths& paths) {
 
 std::vector<HtmlFile> list_local_html(const Paths& paths) {
     return list_directory(local_directory(paths));
+}
+
+fs::path credential_capture_directory(const Paths& paths) {
+    const auto home = configured_home(paths);
+    return home.empty() ? fs::path{} : home / "Documents" / "Marauder" / "credentials";
+}
+
+CredentialCaptureListResult list_credential_captures(const Paths& paths) {
+    bool missing = false;
+    Fd directory = open_capture_directory(paths, &missing);
+    if (!directory) {
+        if (missing) return {true, "No credential captures", {}};
+        return {false, "Credential capture directory is unavailable", {}};
+    }
+    const int duplicate = ::dup(directory.get());
+    if (duplicate < 0) return {false, "Could not list credential captures", {}};
+    DIR* entries = ::fdopendir(duplicate);
+    if (!entries) {
+        ::close(duplicate);
+        return {false, "Could not list credential captures", {}};
+    }
+    std::vector<CredentialCaptureFile> files;
+    bool capped = false;
+    int read_error = 0;
+    while (true) {
+        errno = 0;
+        auto* item = ::readdir(entries);
+        if (!item) { read_error = errno; break; }
+        const std::string name(item->d_name);
+        if (!credential_capture_name(name)) continue;
+        struct stat status {};
+        if (::fstatat(::dirfd(entries), name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISREG(status.st_mode) || status.st_nlink != 1 || status.st_size < 0) continue;
+        CredentialCaptureFile candidate{name, static_cast<std::uint64_t>(status.st_size),
+                                        static_cast<std::int64_t>(status.st_mtim.tv_sec)};
+        if (files.size() < kMaxListedFiles) {
+            files.push_back(std::move(candidate));
+        } else {
+            capped = true;
+            const auto largest = std::max_element(files.begin(), files.end(),
+                [](const auto& left, const auto& right) { return left.name < right.name; });
+            if (candidate.name < largest->name) *largest = std::move(candidate);
+        }
+    }
+    ::closedir(entries);
+    if (read_error != 0) return {false, "Could not list credential captures", {}};
+    std::sort(files.begin(), files.end(), [](const auto& left, const auto& right) {
+        return left.name < right.name;
+    });
+    return {true, capped ? "Showing the first 256 credential captures" :
+                           (files.empty() ? "No credential captures" : "Credential captures ready"),
+            std::move(files)};
+}
+
+CredentialCaptureReadResult read_credential_capture(const std::string& name, const Paths& paths,
+                                                     const std::atomic<bool>* cancel) {
+    if (cancel && cancel->load()) return {false, "Credential capture read cancelled", {}, false};
+    if (!credential_capture_name(name))
+        return {false, "Invalid credential capture filename", {}, false};
+    Fd directory = open_capture_directory(paths);
+    if (!directory) return {false, "Credential capture directory is unavailable", {}, false};
+    struct stat listed {};
+    if (::fstatat(directory.get(), name.c_str(), &listed, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(listed.st_mode) || listed.st_nlink != 1 || listed.st_size < 0 ||
+        static_cast<std::uint64_t>(listed.st_size) > kMaxCredentialCaptureBytes)
+        return {false, "Credential capture is unavailable or too large", {}, false};
+    Fd input(::openat(directory.get(), name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!input) return {false, "Credential capture is unavailable", {}, false};
+    struct stat before {};
+    if (::fstat(input.get(), &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
+        before.st_dev != listed.st_dev || before.st_ino != listed.st_ino ||
+        !same_file(listed, before))
+        return {false, "Credential capture changed or is unsafe", {}, false};
+    std::string payload(static_cast<std::size_t>(before.st_size), char{});
+    std::size_t offset = 0;
+    while (offset < payload.size()) {
+        if (cancel && cancel->load())
+            return {false, "Credential capture read cancelled", {}, false};
+        const auto count = ::read(input.get(), payload.data() + offset, payload.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return {false, "Could not read credential capture", {}, false};
+        offset += static_cast<std::size_t>(count);
+    }
+    struct stat after {};
+    if (::fstat(input.get(), &after) != 0 || !same_file(before, after))
+        return {false, "Credential capture changed while being read", {}, false};
+    if (!payload.empty() && payload.back() != '\n')
+        return {false, "Credential capture contains invalid JSONL", {}, false};
+
+    std::vector<CredentialCaptureEntry> parsed;
+    bool truncated = false;
+    std::size_t start = 0;
+    while (start < payload.size()) {
+        if (cancel && cancel->load())
+            return {false, "Credential capture read cancelled", {}, false};
+        const auto end = payload.find('\n', start);
+        if (end == std::string::npos) return {false, "Credential capture contains invalid JSONL", {}, false};
+        CredentialCaptureEntry entry;
+        if (!parse_capture_line(std::string_view(payload).substr(start, end - start), entry))
+            return {false, "Credential capture contains invalid JSONL", {}, false};
+        if (parsed.size() < kMaxCredentialCaptureEntries) parsed.push_back(std::move(entry));
+        else truncated = true;
+        start = end + 1;
+    }
+    if (cancel && cancel->load())
+        return {false, "Credential capture read cancelled", {}, false};
+    return {true, truncated ? "Showing the first 256 captured entries" :
+                              (parsed.empty() ? "No captured entries" : "Credential capture ready"),
+            std::move(parsed), truncated};
+}
+
+Result delete_credential_capture(const std::string& name, const Paths& paths) {
+    if (!credential_capture_name(name)) return failure("Invalid credential capture filename");
+    Fd directory = open_capture_directory(paths);
+    if (!directory) return failure("Credential capture directory is unavailable");
+    struct stat listed {};
+    if (::fstatat(directory.get(), name.c_str(), &listed, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(listed.st_mode) || listed.st_nlink != 1)
+        return failure("Credential capture is unavailable or unsafe");
+    Fd pinned(::openat(directory.get(), name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    struct stat opened {}, current {};
+    if (!pinned || ::fstat(pinned.get(), &opened) != 0 || !same_file(listed, opened) ||
+        opened.st_nlink != 1 ||
+        ::fstatat(directory.get(), name.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !same_file(opened, current) || current.st_nlink != 1)
+        return failure("Credential capture changed or is unsafe");
+
+    static std::atomic<unsigned long> sequence{0};
+    std::string quarantine;
+    bool moved = false;
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        quarantine = ".credential-delete-" + std::to_string(::getpid()) + "-" +
+                     std::to_string(sequence.fetch_add(1));
+        if (::syscall(SYS_renameat2, directory.get(), name.c_str(), directory.get(),
+                      quarantine.c_str(), RENAME_NOREPLACE) == 0) {
+            moved = true;
+            break;
+        }
+        if (errno != EEXIST) return failure("Could not quarantine credential capture for deletion");
+    }
+    if (!moved) return failure("Could not quarantine credential capture for deletion");
+    struct stat quarantined {};
+    const bool same_pinned_file =
+        ::fstatat(directory.get(), quarantine.c_str(), &quarantined, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISREG(quarantined.st_mode) && quarantined.st_nlink == 1 &&
+        opened.st_dev == quarantined.st_dev && opened.st_ino == quarantined.st_ino &&
+        opened.st_mode == quarantined.st_mode && opened.st_size == quarantined.st_size &&
+        opened.st_mtim.tv_sec == quarantined.st_mtim.tv_sec &&
+        opened.st_mtim.tv_nsec == quarantined.st_mtim.tv_nsec;
+    if (!same_pinned_file) {
+        (void)::syscall(SYS_renameat2, directory.get(), quarantine.c_str(), directory.get(),
+                        name.c_str(), RENAME_NOREPLACE);
+        (void)::fsync(directory.get());
+        return failure("Credential capture changed before deletion");
+    }
+    if (::unlinkat(directory.get(), quarantine.c_str(), 0) != 0) {
+        (void)::syscall(SYS_renameat2, directory.get(), quarantine.c_str(), directory.get(),
+                        name.c_str(), RENAME_NOREPLACE);
+        (void)::fsync(directory.get());
+        return failure("Could not delete quarantined credential capture");
+    }
+    if (::fsync(directory.get()) != 0)
+        return failure("Credential capture deleted but directory sync failed");
+    return {true, "Credential capture deleted"};
+}
+
+Result export_credential_capture(const UsbMount& mount, const std::string& name,
+                                 const Paths& paths, const std::atomic<bool>* cancel) {
+    if (cancel && cancel->load()) return failure("Credential export cancelled");
+    if (!credential_capture_name(name)) return failure("Invalid credential capture filename");
+    if (mount.read_only) return failure("USB storage is read-only");
+    Fd mount_root = open_pcap_mount_root(mount, paths);
+    if (!mount_root) return failure("USB storage changed, is read-only, or was removed");
+    Fd source_directory = open_capture_directory(paths);
+    if (!source_directory) return failure("Credential capture directory is unavailable");
+    struct stat listed {};
+    if (::fstatat(source_directory.get(), name.c_str(), &listed, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(listed.st_mode) || listed.st_nlink != 1 || listed.st_size < 0 ||
+        static_cast<std::uint64_t>(listed.st_size) > kMaxCredentialCaptureBytes)
+        return failure("Credential capture is unavailable, unsafe, or too large");
+    Fd source(::openat(source_directory.get(), name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    struct stat source_before {};
+    if (!source || ::fstat(source.get(), &source_before) != 0 ||
+        !same_file(listed, source_before) || source_before.st_nlink != 1)
+        return failure("Credential capture changed or is unsafe");
+
+    Fd destination = open_credential_export_directory(mount_root.get(), true);
+    if (!destination) return failure("Could not create USB Marauder/credentials safely");
+    struct stat existing {};
+    if (::fstatat(destination.get(), name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(existing.st_mode) || existing.st_nlink != 1)
+            return failure("USB credential destination is unsafe");
+    } else if (errno != ENOENT) return failure("Could not validate USB credential destination");
+
+    struct statvfs storage {};
+    if (::fstatvfs(destination.get(), &storage) != 0)
+        return failure("Could not check USB free space");
+    const auto bytes = static_cast<std::uint64_t>(source_before.st_size);
+    const auto block_size = static_cast<std::uint64_t>(storage.f_frsize);
+    const auto available = static_cast<std::uint64_t>(storage.f_bavail);
+    if (block_size == 0 || (bytes / block_size + (bytes % block_size != 0)) > available)
+        return failure("Not enough free space on USB storage");
+
+    static std::atomic<unsigned long> sequence{0};
+    std::string temporary;
+    Fd output;
+    for (unsigned attempt = 0; attempt < 32 && !output; ++attempt) {
+        temporary = ".credential-export-" + std::to_string(::getpid()) + "-" +
+                    std::to_string(sequence.fetch_add(1));
+        output = Fd(::openat(destination.get(), temporary.c_str(),
+                             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+        if (!output && errno != EEXIST) return failure("Could not stage credential capture on USB");
+    }
+    if (!output) return failure("Could not stage credential capture on USB");
+    const auto remove_temporary = [&] { ::unlinkat(destination.get(), temporary.c_str(), 0); };
+    std::array<char, 64 * 1024> buffer{};
+    std::uint64_t copied = 0;
+    while (copied < bytes) {
+        if (cancel && cancel->load()) {
+            remove_temporary();
+            return failure("Credential export cancelled");
+        }
+        const auto wanted = static_cast<std::size_t>(
+            std::min<std::uint64_t>(buffer.size(), bytes - copied));
+        const auto count = ::read(source.get(), buffer.data(), wanted);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0 || !write_all(output.get(), buffer.data(), static_cast<std::size_t>(count))) {
+            remove_temporary();
+            return failure("Could not copy credential capture to USB");
+        }
+        copied += static_cast<std::uint64_t>(count);
+    }
+    struct stat source_after {};
+    if (::fstat(source.get(), &source_after) != 0 || !same_file(source_before, source_after)) {
+        remove_temporary();
+        return failure("Credential capture changed during export");
+    }
+    if (cancel && cancel->load()) {
+        remove_temporary();
+        return failure("Credential export cancelled");
+    }
+    if (::fsync(output.get()) != 0) {
+        remove_temporary();
+        return failure("Could not sync staged credential capture");
+    }
+    output = Fd();
+    if (cancel && cancel->load()) {
+        remove_temporary();
+        return failure("Credential export cancelled");
+    }
+    if (!current_writable_mount(mount, paths, mount_root.get())) {
+        remove_temporary();
+        return failure("USB storage changed during credential export");
+    }
+    struct stat commit_target {};
+    if (::fstatat(destination.get(), name.c_str(), &commit_target, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(commit_target.st_mode) || commit_target.st_nlink != 1) {
+            remove_temporary();
+            return failure("USB credential destination changed or is unsafe");
+        }
+    } else if (errno != ENOENT) {
+        remove_temporary();
+        return failure("Could not revalidate USB credential destination");
+    }
+    struct stat source_commit {};
+    if (::fstat(source.get(), &source_commit) != 0 || !same_file(source_before, source_commit)) {
+        remove_temporary();
+        return failure("Credential capture changed before export commit");
+    }
+    if (::renameat(destination.get(), temporary.c_str(), destination.get(), name.c_str()) != 0) {
+        remove_temporary();
+        return failure("Could not commit credential capture export");
+    }
+    if (::fsync(destination.get()) != 0)
+        return failure("Credential capture exported but directory sync failed");
+    return {true, "Credential capture exported to USB"};
 }
 
 Result import_html(const UsbMount& mount, const std::string& name,

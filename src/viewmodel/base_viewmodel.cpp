@@ -34,6 +34,21 @@
 namespace viewmodel {
 namespace {
 constexpr const char* brightness_path = "/sys/class/backlight/backlight/brightness";
+constexpr std::size_t kPortalDetailPageBytes = 88;
+
+const platform::portal::CredentialCaptureField* credential_field_at(
+    const std::vector<platform::portal::CredentialCaptureEntry>& entries,
+    std::size_t index, const platform::portal::CredentialCaptureEntry** owner = nullptr) {
+    for (const auto& entry : entries) {
+        if (index < entry.fields.size()) {
+            if (owner) *owner = &entry;
+            return &entry.fields[index];
+        }
+        index -= entry.fields.size();
+    }
+    if (owner) *owner = nullptr;
+    return nullptr;
+}
 int backlight_value(const char* path) {
     int n = -1;
     std::ifstream(path) >> n;
@@ -171,6 +186,10 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    evil_portal_session_.stop();
+    portal_credentials_cancel_->store(true);
+    if (portal_credentials_read_job_.valid()) portal_credentials_read_job_.wait();
+    if (portal_credentials_export_job_.valid()) portal_credentials_export_job_.wait();
     recon_progress_->cancel = true;
     if (recon_job_.valid()) recon_job_.wait();
     pcap_export_cancel_->store(true);
@@ -224,6 +243,7 @@ platform::MonitorSession& BaseViewModel::monitor_session_for(const std::string& 
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    evil_portal_session_.stop();
     deauth_entry_ = false;
     csa_entry_ = false;
     bluetooth_session_.stop();
@@ -1961,6 +1981,380 @@ std::string BaseViewModel::delete_portal(const std::string& name) {
     return portal_message_;
 }
 
+void BaseViewModel::show_evil_portal_page(std::size_t target) {
+    if (evil_portal_session_.active()) evil_portal_session_.stop();
+    if (wifi_scan_running_) stop_wifi_capture();
+    const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
+        return adapter.stable_id == model_.selected_adapter_id();
+    });
+    if (selected != adapters_.end()) {
+        if (auto active = monitor_sessions_.find(selected->stable_id); active != monitor_sessions_.end())
+            active->second->stop();
+        active_monitor_ids_.erase(selected->stable_id);
+        if (monitor_owner_ == selected->stable_id) monitor_owner_.clear();
+    }
+    evil_portal_html_ = platform::portal::list_local_html();
+    evil_portal_channels_.clear();
+    if (selected != adapters_.end()) {
+        for (const auto mhz : selected->frequencies) {
+            const int channel = platform::wireless::channel_number(mhz);
+            if (platform::evil_portal::supported_channel(channel)) evil_portal_channels_.push_back(channel);
+        }
+        std::sort(evil_portal_channels_.begin(), evil_portal_channels_.end());
+        evil_portal_channels_.erase(std::unique(evil_portal_channels_.begin(), evil_portal_channels_.end()),
+                                    evil_portal_channels_.end());
+    }
+    if (evil_portal_channels_.empty()) evil_portal_channels_ = {1, 6, 11};
+    evil_portal_events_.clear();
+    evil_portal_capture_count_ = 0;
+    evil_portal_detail_page_ = 0;
+    evil_portal_live_follow_ = true;
+    evil_portal_password_.clear();
+    evil_portal_html_path_.clear();
+    evil_portal_editing_ = false;
+    evil_portal_cursor_ = 0;
+    evil_portal_message_.clear();
+    evil_portal_from_ap_ = target < wifi_networks_.size();
+    if (evil_portal_from_ap_) {
+        const auto& ap = wifi_networks_[target];
+        evil_portal_ssid_ = ap.raw_ssid;
+        evil_portal_channel_ = ap.channel;
+        if (evil_portal_ssid_.empty()) {
+            evil_portal_view_ = EvilPortalView::Ssid;
+            evil_portal_editing_ = true;
+            evil_portal_message_ = "Hidden AP: enter the SSID to clone";
+        } else {
+            evil_portal_view_ = EvilPortalView::Security;
+            evil_portal_message_ = "Cloning raw collected SSID and channel";
+        }
+    } else {
+        evil_portal_ssid_.clear();
+        evil_portal_channel_ = evil_portal_channels_.front();
+        evil_portal_view_ = EvilPortalView::Source;
+        evil_portal_message_ = "Choose a collected AP or Custom SSID";
+    }
+    model_.set_current_page(model::AppPage::EvilPortal);
+    publish_navigation();
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::evil_portal_move(int direction) {
+    if (evil_portal_editing_ || direction == 0) return;
+    if (evil_portal_view_ == EvilPortalView::Live) {
+        if (evil_portal_events_.empty()) return;
+        const auto count = evil_portal_events_.size();
+        evil_portal_cursor_ = direction < 0 ? (evil_portal_cursor_ + count - 1) % count :
+                                               (evil_portal_cursor_ + 1) % count;
+        evil_portal_live_follow_ = evil_portal_cursor_ + 1 == count;
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        return;
+    }
+    if (evil_portal_view_ == EvilPortalView::LiveDetail) {
+        if (evil_portal_cursor_ >= evil_portal_events_.size()) return;
+        const auto safe = screen_secret_bytes(evil_portal_events_[evil_portal_cursor_].value);
+        const auto pages = std::max<std::size_t>(1, (safe.size() + kPortalDetailPageBytes - 1) /
+                                                    kPortalDetailPageBytes);
+        evil_portal_detail_page_ = direction < 0 ?
+            (evil_portal_detail_page_ + pages - 1) % pages : (evil_portal_detail_page_ + 1) % pages;
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        return;
+    }
+    std::size_t count = 0;
+    switch (evil_portal_view_) {
+        case EvilPortalView::Source: count = wifi_networks_.size() + 1; break;
+        case EvilPortalView::Security: count = 2; break;
+        case EvilPortalView::Channel: count = evil_portal_channels_.size(); break;
+        case EvilPortalView::Html: count = evil_portal_html_.size(); break;
+        case EvilPortalView::Live:
+        case EvilPortalView::LiveDetail: break;
+        default: break;
+    }
+    if (count) evil_portal_cursor_ = direction < 0 ? (evil_portal_cursor_ + count - 1) % count :
+                                                       (evil_portal_cursor_ + 1) % count;
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::evil_portal_key(uint32_t key) {
+    if (!evil_portal_editing_) return;
+    auto& value = evil_portal_view_ == EvilPortalView::Ssid ? evil_portal_ssid_ : evil_portal_password_;
+    const std::size_t maximum = evil_portal_view_ == EvilPortalView::Ssid ? 32 : 63;
+    if (key == LV_KEY_ESC) {
+        evil_portal_editing_ = false;
+        evil_portal_message_ = "Entry cancelled";
+    } else if (key == LV_KEY_ENTER) {
+        const bool valid = evil_portal_view_ == EvilPortalView::Ssid ? !value.empty() : value.size() >= 8;
+        if (!valid) evil_portal_message_ = evil_portal_view_ == EvilPortalView::Ssid ?
+            "SSID must contain 1 to 32 bytes" : "Password must contain 8 to 63 bytes";
+        else {
+            evil_portal_editing_ = false;
+            evil_portal_view_ = evil_portal_view_ == EvilPortalView::Ssid ?
+                EvilPortalView::Security : EvilPortalView::Channel;
+            evil_portal_cursor_ = 0;
+            if (evil_portal_view_ == EvilPortalView::Channel) {
+                const auto channel = std::find(evil_portal_channels_.begin(), evil_portal_channels_.end(), evil_portal_channel_);
+                if (channel != evil_portal_channels_.end())
+                    evil_portal_cursor_ = static_cast<std::size_t>(std::distance(evil_portal_channels_.begin(), channel));
+            }
+            evil_portal_message_.clear();
+        }
+    } else if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL) {
+        if (!value.empty()) value.pop_back();
+    } else if (key >= 32 && key <= 126 && value.size() < maximum) {
+        value.push_back(static_cast<char>(key));
+    }
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::evil_portal_activate() {
+    if (evil_portal_editing_) return;
+    switch (evil_portal_view_) {
+        case EvilPortalView::Source:
+            if (evil_portal_cursor_ == 0) {
+                evil_portal_ssid_.clear(); evil_portal_view_ = EvilPortalView::Ssid;
+                evil_portal_editing_ = true; evil_portal_message_ = "Type custom SSID; Enter accepts";
+            } else if (evil_portal_cursor_ - 1 < wifi_networks_.size()) {
+                const auto& ap = wifi_networks_[evil_portal_cursor_ - 1];
+                evil_portal_ssid_ = ap.raw_ssid;
+                evil_portal_channel_ = ap.channel;
+                if (evil_portal_ssid_.empty()) {
+                    evil_portal_view_ = EvilPortalView::Ssid; evil_portal_editing_ = true;
+                    evil_portal_message_ = "Hidden AP: type the raw SSID";
+                } else {
+                    evil_portal_view_ = EvilPortalView::Security; evil_portal_cursor_ = 0;
+                    evil_portal_message_ = "Using collected raw SSID and channel";
+                }
+            }
+            break;
+        case EvilPortalView::Ssid:
+            evil_portal_editing_ = true; evil_portal_message_ = "Type SSID; Enter accepts"; break;
+        case EvilPortalView::Security:
+            if (evil_portal_cursor_ == 0) {
+                evil_portal_password_.clear(); evil_portal_view_ = EvilPortalView::Channel;
+                const auto channel = std::find(evil_portal_channels_.begin(), evil_portal_channels_.end(), evil_portal_channel_);
+                evil_portal_cursor_ = channel == evil_portal_channels_.end() ? 0 :
+                    static_cast<std::size_t>(std::distance(evil_portal_channels_.begin(), channel));
+                evil_portal_message_.clear();
+            } else {
+                evil_portal_password_.clear(); evil_portal_editing_ = true;
+                evil_portal_message_ = "Type WPA2 password; Enter accepts";
+            }
+            break;
+        case EvilPortalView::Channel:
+            if (!evil_portal_channels_.empty()) evil_portal_channel_ = evil_portal_channels_[evil_portal_cursor_];
+            evil_portal_view_ = EvilPortalView::Html; evil_portal_cursor_ = 0;
+            evil_portal_message_ = evil_portal_html_.empty() ? "Import HTML under Files & Storage first" : "Select portal HTML";
+            break;
+        case EvilPortalView::Html:
+            if (evil_portal_cursor_ < evil_portal_html_.size()) {
+                evil_portal_html_path_ = platform::portal::local_directory() / evil_portal_html_[evil_portal_cursor_].name;
+                evil_portal_view_ = EvilPortalView::Review; evil_portal_cursor_ = 0;
+                evil_portal_message_ = "Review carefully; Enter explicitly starts";
+            }
+            break;
+        case EvilPortalView::Review: {
+            const auto warning = collection_warning(model::RadioRequirement::Managed);
+            if (!warning.empty()) { evil_portal_message_ = warning; break; }
+            const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
+                return adapter.stable_id == model_.selected_adapter_id();
+            });
+            if (selected == adapters_.end()) { evil_portal_message_ = "Selected WiFi adapter is unavailable"; break; }
+            unsigned ifindex{};
+            try {
+                std::size_t used{}; ifindex = static_cast<unsigned>(std::stoul(selected->ifindex, &used));
+                if (used != selected->ifindex.size()) ifindex = 0;
+            } catch (...) { ifindex = 0; }
+            platform::evil_portal::Config config{selected->interface_name, ifindex, evil_portal_ssid_,
+                evil_portal_password_, evil_portal_channel_, evil_portal_html_path_};
+            std::string error;
+            if (evil_portal_session_.start(config, error)) {
+                evil_portal_view_ = EvilPortalView::Live;
+                evil_portal_events_.clear(); evil_portal_capture_count_ = 0;
+                evil_portal_cursor_ = 0; evil_portal_detail_page_ = 0;
+                evil_portal_live_follow_ = true; evil_portal_message_ = "Starting portal";
+            } else evil_portal_message_ = error;
+            break;
+        }
+        case EvilPortalView::Live:
+            if (!evil_portal_events_.empty()) {
+                evil_portal_cursor_ = std::min(evil_portal_cursor_, evil_portal_events_.size() - 1);
+                evil_portal_detail_page_ = 0;
+                evil_portal_live_follow_ = false;
+                evil_portal_view_ = EvilPortalView::LiveDetail;
+            }
+            break;
+        case EvilPortalView::LiveDetail:
+            evil_portal_view_ = EvilPortalView::Live;
+            break;
+    }
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::evil_portal_back() {
+    if (evil_portal_editing_) {
+        evil_portal_editing_ = false;
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        return;
+    }
+    if (evil_portal_view_ == EvilPortalView::Live) {
+        evil_portal_session_.stop(); evil_portal_view_ = EvilPortalView::Review;
+        evil_portal_message_ = evil_portal_session_.status();
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1); return;
+    }
+    if (evil_portal_view_ == EvilPortalView::LiveDetail) {
+        evil_portal_view_ = EvilPortalView::Live;
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        return;
+    }
+    switch (evil_portal_view_) {
+        case EvilPortalView::Ssid: evil_portal_view_ = EvilPortalView::Source; break;
+        case EvilPortalView::Security: evil_portal_view_ = EvilPortalView::Ssid; break;
+        case EvilPortalView::Channel: evil_portal_view_ = EvilPortalView::Security; break;
+        case EvilPortalView::Html: evil_portal_view_ = EvilPortalView::Channel; break;
+        case EvilPortalView::Review: evil_portal_view_ = EvilPortalView::Html; break;
+        case EvilPortalView::Source:
+            if (evil_portal_from_ap_ && wifi_scan_detail_index_ < wifi_networks_.size()) {
+                evil_portal_session_.stop();
+                wifi_view_ = 4; wifi_operation_index_ = 7; wifi_scan_details_expanded_ = true;
+                model_.set_current_page(model::AppPage::WifiScan);
+                publish_navigation(); publish_wifi_scan();
+            } else show_dashboard_page();
+            return;
+        case EvilPortalView::Live: break;
+        case EvilPortalView::LiveDetail: break;
+    }
+    evil_portal_cursor_ = 0;
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::show_portal_credentials_page() {
+    evil_portal_session_.stop();
+    portal_credentials_view_ = PortalCredentialView::Files;
+    portal_credentials_cursor_ = 0;
+    portal_credentials_selected_name_.clear();
+    model_.set_current_page(model::AppPage::PortalCredentials);
+    publish_navigation();
+    refresh_portal_credentials();
+}
+
+void BaseViewModel::refresh_portal_credentials() {
+    if (portal_credentials_busy()) return;
+    const auto result = platform::portal::list_credential_captures();
+    portal_credential_files_ = result.files;
+    portal_credentials_cursor_ = std::min(portal_credentials_cursor_, portal_credential_files_.empty() ?
+        std::size_t{0} : portal_credential_files_.size() - 1);
+    portal_credentials_message_ = result.ok && !result.files.empty() ? std::string{} : result.message;
+    portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_credentials_move(int direction) {
+    if (portal_credentials_busy() || direction == 0) return;
+    if (portal_credentials_view_ == PortalCredentialView::Detail) {
+        const auto* field = credential_field_at(portal_credential_entries_, portal_credentials_cursor_);
+        if (!field) return;
+        const auto safe = screen_secret_bytes(field->value);
+        const auto pages = std::max<std::size_t>(1, (safe.size() + kPortalDetailPageBytes - 1) /
+                                                    kPortalDetailPageBytes);
+        portal_credentials_detail_page_ = direction < 0 ?
+            (portal_credentials_detail_page_ + pages - 1) % pages :
+            (portal_credentials_detail_page_ + 1) % pages;
+        portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+        return;
+    }
+    std::size_t entry_fields{};
+    for (const auto& entry : portal_credential_entries_) entry_fields += entry.fields.size();
+    const std::size_t count = portal_credentials_view_ == PortalCredentialView::Files ? portal_credential_files_.size() :
+        portal_credentials_view_ == PortalCredentialView::Entries ? entry_fields : portal_credential_mounts_.size();
+    if (!count) return;
+    portal_credentials_cursor_ = direction < 0 ? (portal_credentials_cursor_ + count - 1) % count :
+                                                  (portal_credentials_cursor_ + 1) % count;
+    portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_credentials_activate() {
+    if (portal_credentials_busy()) return;
+    if (portal_credentials_view_ == PortalCredentialView::Files) {
+        const auto name = selected_portal_credentials_name();
+        if (name.empty()) return;
+        portal_credentials_cancel_->store(false);
+        portal_credentials_message_ = "Loading credential capture...";
+        try {
+            auto cancel = portal_credentials_cancel_;
+            portal_credentials_read_job_ = std::async(std::launch::async, [name, cancel] {
+                return platform::portal::read_credential_capture(name, {}, cancel.get());
+            });
+        } catch (const std::system_error&) {
+            portal_credentials_message_ = "Could not start credential capture reader";
+        }
+    } else if (portal_credentials_view_ == PortalCredentialView::Entries) {
+        if (!credential_field_at(portal_credential_entries_, portal_credentials_cursor_)) return;
+        portal_credentials_detail_page_ = 0;
+        portal_credentials_view_ = PortalCredentialView::Detail;
+    } else if (portal_credentials_view_ == PortalCredentialView::Detail) {
+        portal_credentials_view_ = PortalCredentialView::Entries;
+    } else if (portal_credentials_view_ == PortalCredentialView::Devices) {
+        if (portal_credentials_cursor_ >= portal_credential_mounts_.size()) return;
+        const auto mount = portal_credential_mounts_[portal_credentials_cursor_];
+        const auto name = portal_credentials_selected_name_;
+        portal_credentials_cancel_->store(false);
+        portal_credentials_message_ = "Exporting credential capture...";
+        try {
+            auto cancel = portal_credentials_cancel_;
+            portal_credentials_export_job_ = std::async(std::launch::async, [mount, name, cancel] {
+                return platform::portal::export_credential_capture(mount, name, {}, cancel.get());
+            });
+        } catch (const std::system_error&) {
+            portal_credentials_message_ = "Could not start credential export";
+        }
+    }
+    portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+}
+
+void BaseViewModel::portal_credentials_back() {
+    if (portal_credentials_busy()) {
+        portal_credentials_cancel_->store(true);
+        portal_credentials_message_ = "Cancelling credential operation...";
+        portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+        return;
+    }
+    if (portal_credentials_view_ == PortalCredentialView::Detail) {
+        portal_credentials_view_ = PortalCredentialView::Entries;
+        portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+    } else if (portal_credentials_view_ != PortalCredentialView::Files) {
+        portal_credentials_view_ = PortalCredentialView::Files;
+        portal_credentials_cursor_ = 0;
+        portal_credentials_selected_name_.clear();
+        portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+    } else show_dashboard_page();
+}
+
+void BaseViewModel::portal_credentials_show_export() {
+    if (portal_credentials_busy()) return;
+    const auto name = selected_portal_credentials_name();
+    if (name.empty()) return;
+    portal_credentials_selected_name_ = name;
+    portal_credential_mounts_ = platform::portal::usb_mounts();
+    portal_credentials_view_ = PortalCredentialView::Devices;
+    portal_credentials_cursor_ = 0;
+    portal_credentials_message_ = portal_credential_mounts_.empty() ? "Mount writable USB storage first" :
+        "Choose mounted USB storage";
+    portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
+}
+
+std::string BaseViewModel::selected_portal_credentials_name() const {
+    if (portal_credentials_view_ != PortalCredentialView::Files ||
+        portal_credentials_cursor_ >= portal_credential_files_.size()) return {};
+    return portal_credential_files_[portal_credentials_cursor_].name;
+}
+
+std::string BaseViewModel::delete_selected_portal_credentials() {
+    if (portal_credentials_busy()) return "Credential operation is still running";
+    const auto name = selected_portal_credentials_name();
+    if (name.empty()) return "No portal credential capture selected";
+    const auto result = platform::portal::delete_credential_capture(name);
+    refresh_portal_credentials();
+    return result.message;
+}
+
 void BaseViewModel::show_credential_import_page() {
     stop_wifi_capture();
     credential_import_view_ = CredentialImportView::Instructions;
@@ -2519,6 +2913,9 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenChannelSwitch:
             show_csa_page();
             break;
+        case model::MarauderMenuAction::OpenEvilPortal:
+            show_evil_portal_page();
+            break;
         case model::MarauderMenuAction::OpenRawCapture:
             show_raw_capture_page();
             break;
@@ -2569,6 +2966,9 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case Action::OpenPortalFiles:
             show_portal_files_page();
+            break;
+        case Action::OpenPortalCredentials:
+            show_portal_credentials_page();
             break;
         case Action::ImportCredentials:
             show_credential_import_page();
@@ -3433,7 +3833,7 @@ void BaseViewModel::next_wifi_scan_page() {
     if (wifi_view_ == 7) { if (raw_feed_offset_) --raw_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 6) { if (wifi_feed_offset_) --wifi_feed_offset_; publish_wifi_scan(); return; }
     if (wifi_view_ == 4 || wifi_view_ == 5) {
-        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 7u : 5u)) ++wifi_operation_index_;
+        if (wifi_operation_index_ + 1 < (wifi_view_ == 4 ? 8u : 5u)) ++wifi_operation_index_;
         publish_wifi_scan(); return;
     }
     auto& index = wifi_view_ == 2 || wifi_view_ == 3 ? wifi_client_index_ : wifi_scan_detail_index_;
@@ -3604,6 +4004,7 @@ void BaseViewModel::toggle_wifi_scan_details() {
         else if (wifi_operation_index_ == 3) open_deauth_targets();
         else if (wifi_operation_index_ == 4) prepare_csa_target();
         else if (wifi_operation_index_ == 6) begin_wifi_fox_hunt(false);
+        else if (wifi_operation_index_ == 7) show_evil_portal_page(wifi_scan_detail_index_);
     } else if (wifi_view_ == 2 && !wifi_networks_[wifi_scan_detail_index_].clients.empty()) {
         station_global_action_ = false;
         wifi_view_ = 5; wifi_operation_index_ = 0;
@@ -3890,6 +4291,33 @@ void BaseViewModel::request_quit() { quit_requested_subject_.set(true); }
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->evil_portal_session_.active()) {
+            const auto events = self->evil_portal_session_.poll();
+            for (const auto& event : events) {
+                if (event.kind == platform::evil_portal::EventKind::CapturedField) {
+                    const bool follow = self->evil_portal_live_follow_ || self->evil_portal_events_.empty();
+                    self->evil_portal_events_.push_back(event);
+                    ++self->evil_portal_capture_count_;
+                    while (self->evil_portal_events_.size() > 32) {
+                        self->evil_portal_events_.pop_front();
+                        if (!follow && self->evil_portal_cursor_ > 0) --self->evil_portal_cursor_;
+                    }
+                    if (follow) {
+                        self->evil_portal_cursor_ = self->evil_portal_events_.size() - 1;
+                        self->evil_portal_live_follow_ = true;
+                    }
+                } else self->evil_portal_message_ = event.value;
+            }
+            if (!events.empty())
+                self->evil_portal_generation_.set(self->evil_portal_generation_.value() + 1);
+        }
+        if (!self->evil_portal_session_.active() &&
+            (self->evil_portal_view_ == EvilPortalView::Live ||
+             self->evil_portal_view_ == EvilPortalView::LiveDetail)) {
+            self->evil_portal_view_ = EvilPortalView::Review;
+            self->evil_portal_message_ = self->evil_portal_session_.status();
+            self->evil_portal_generation_.set(self->evil_portal_generation_.value() + 1);
+        }
         if (self->update_job_.valid() &&
             self->update_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto previous = self->update_result_;
@@ -4041,6 +4469,32 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                    self->model_.current_page() == model::AppPage::PortalFiles &&
                    lv_tick_elaps(self->portal_refresh_tick_) >= 1000) {
             self->refresh_portal_storage();
+        }
+        if (self->portal_credentials_read_job_.valid() &&
+            self->portal_credentials_read_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto result = self->portal_credentials_read_job_.get();
+            self->portal_credentials_message_ = result.message;
+            if (result.ok) {
+                self->portal_credentials_selected_name_ = self->selected_portal_credentials_name();
+                self->portal_credential_entries_ = std::move(result.entries);
+                self->portal_credentials_view_ = PortalCredentialView::Entries;
+                self->portal_credentials_cursor_ = 0;
+                self->portal_credentials_detail_page_ = 0;
+            }
+            self->portal_credentials_cancel_->store(false);
+            self->portal_credentials_generation_.set(self->portal_credentials_generation_.value() + 1);
+        }
+        if (self->portal_credentials_export_job_.valid() &&
+            self->portal_credentials_export_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto result = self->portal_credentials_export_job_.get();
+            self->portal_credentials_message_ = result.message;
+            if (result.ok) {
+                self->portal_credentials_view_ = PortalCredentialView::Files;
+                self->portal_credentials_cursor_ = 0;
+                self->portal_credentials_selected_name_.clear();
+            }
+            self->portal_credentials_cancel_->store(false);
+            self->portal_credentials_generation_.set(self->portal_credentials_generation_.value() + 1);
         }
         if (self->credential_devices_job_.valid() &&
             self->credential_devices_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

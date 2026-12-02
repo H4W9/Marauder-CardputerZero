@@ -238,16 +238,27 @@ void HelpPopup::update_rows(model::AppPage page) {
     const bool pcap = page == model::AppPage::PcapFiles;
     const bool wardrive_files = page == model::AppPage::WardriveFiles;
     const bool portal_files = page == model::AppPage::PortalFiles;
+    const bool evil_portal = page == model::AppPage::EvilPortal;
+    const bool portal_credentials = page == model::AppPage::PortalCredentials;
     const bool maps = page == model::AppPage::MapPacks;
     const bool remote = page == model::AppPage::RemoteId;
     const bool bluetooth = page == model::AppPage::BluetoothCapture;
-    const char* badge = bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
+    const char* badge = evil_portal ? "EVIL PORTAL" : portal_credentials ? "PORTAL CAPTURES" :
+        bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
         portal_files ? "PORTAL HTML" : wardrive_files ? "WARDRIVE LOGS" : pcap ? "CAPTURES" : traffic ? "MONITOR" : list ? "MENU" :
         radios ? "RADIO SETUP" : adapters ? "ADAPTERS" : raw_capture ? "RAW FRAMES" :
         wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU";
     std::vector<HelpRow> entries;
     const auto use = [&](const auto& source) { entries.assign(source.begin(), source.end()); };
-    if (wifi_scan) {
+    if (evil_portal) {
+        entries = {{"F / X", "Browse choices"}, {"ENTER", "Select, continue, start, or stop"},
+                   {"TYPE", "Enter SSID or WPA2 password"}, {"BACKSPACE", "Remove last character"},
+                   {"ESC", "Cancel, stop, or go back"}};
+    } else if (portal_credentials) {
+        entries = {{"F / X", "Browse captures, fields, or drives"}, {"ENTER", "View capture or export"},
+                   {"E", "Export selected capture to USB"}, {"DEL", "Delete with confirmation"},
+                   {"R / ESC", "Refresh / back"}};
+    } else if (wifi_scan) {
         switch (view_model_.wifi_view()) {
             case 0:
                 badge = "ACCESS POINTS";

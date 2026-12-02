@@ -180,6 +180,15 @@ bool clipping_is_utf8_safe_and_conservative() {
                   "invalid UTF-8 was not conservatively sanitized");
 }
 
+bool raw_bytes_are_escaped_without_loss() {
+    const std::string raw{"A\0B\n\\\xff", 6};
+    const auto escaped = viewmodel::format::escape_bytes_for_display(raw);
+    return expect(escaped == "A\\x00B\\x0A\\\\\\xFF",
+                  "raw byte display did not escape controls exactly") &&
+           expect(escaped.find('\0') == std::string::npos,
+                  "raw byte display retained an embedded NUL");
+}
+
 } // namespace
 
 int main() {
@@ -187,5 +196,6 @@ int main() {
     if (!wifi_details_are_single_record_and_bounded()) return 2;
     if (!clipping_is_utf8_safe_and_conservative()) return 3;
     if (!menu_rows_have_no_arrow_markers()) return 4;
+    if (!raw_bytes_are_escaped_without_loss()) return 5;
     return 0;
 }

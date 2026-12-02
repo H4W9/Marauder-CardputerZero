@@ -88,7 +88,10 @@ int main() {
         menu.activate() != MarauderMenuAction::OpenDeauth) return 26;
     menu.next();
     if (!menu.item(1).available || menu.activate() != MarauderMenuAction::OpenChannelSwitch ||
-        menu.item(2).available || menu.item(3).available) return 26;
+        menu.item(2).available || !menu.item(3).available) return 26;
+    select_index(menu, 3);
+    if (menu.item(3).radio != model::RadioRequirement::Managed ||
+        menu.activate() != MarauderMenuAction::OpenEvilPortal) return 26;
     menu.back();
     select_index(menu, 3);
     menu.activate();
@@ -189,7 +192,7 @@ int main() {
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
                                MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenWardriveFiles,
-                               MarauderMenuAction::OpenPortalFiles,
+                               MarauderMenuAction::OpenPortalFiles, MarauderMenuAction::OpenPortalCredentials,
                                MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();
     select_index(menu, 3);

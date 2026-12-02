@@ -9,6 +9,7 @@
 #include "censor_text.h"
 #include "fox_hunt.h"
 #include "marauder_menu.h"
+#include "display_format.h"
 #include "system_info_model.h"
 #include "system_diagnostics.h"
 #include "subjects.h"
@@ -33,6 +34,7 @@
 #include "wardrive_files.h"
 #include "map_packs.h"
 #include "portal_storage.h"
+#include "evil_portal.h"
 #include "recon_session.h"
 #include "app_update.h"
 
@@ -215,6 +217,49 @@ public:
     std::size_t portal_import_total() const { return portal_import_total_; }
     lv_subject_t* portal_files_subject() { return portal_files_generation_.native(); }
 
+    enum class EvilPortalView { Source, Ssid, Security, Channel, Html, Review, Live, LiveDetail };
+    void show_evil_portal_page(std::size_t target = static_cast<std::size_t>(-1));
+    void evil_portal_move(int direction);
+    void evil_portal_activate();
+    void evil_portal_back();
+    void evil_portal_key(uint32_t key);
+    bool evil_portal_editing() const { return evil_portal_editing_; }
+    EvilPortalView evil_portal_view() const { return evil_portal_view_; }
+    std::size_t evil_portal_cursor() const { return evil_portal_cursor_; }
+    const std::string& evil_portal_ssid() const { return evil_portal_ssid_; }
+    const std::string& evil_portal_password() const { return evil_portal_password_; }
+    int evil_portal_channel() const { return evil_portal_channel_; }
+    const auto& evil_portal_html() const { return evil_portal_html_; }
+    std::string evil_portal_html_name() const { return evil_portal_html_path_.filename().string(); }
+    const auto& evil_portal_channels() const { return evil_portal_channels_; }
+    const auto& evil_portal_events() const { return evil_portal_events_; }
+    std::size_t evil_portal_capture_count() const { return evil_portal_capture_count_; }
+    std::size_t evil_portal_detail_page() const { return evil_portal_detail_page_; }
+    const std::string& evil_portal_message() const { return evil_portal_message_; }
+    bool evil_portal_active() const { return evil_portal_session_.active(); }
+    lv_subject_t* evil_portal_subject() { return evil_portal_generation_.native(); }
+
+    enum class PortalCredentialView { Files, Entries, Detail, Devices };
+    void show_portal_credentials_page();
+    void refresh_portal_credentials();
+    void portal_credentials_move(int direction);
+    void portal_credentials_activate();
+    void portal_credentials_back();
+    void portal_credentials_show_export();
+    std::string delete_selected_portal_credentials();
+    std::string selected_portal_credentials_name() const;
+    PortalCredentialView portal_credentials_view() const { return portal_credentials_view_; }
+    const auto& portal_credential_files() const { return portal_credential_files_; }
+    const auto& portal_credential_entries() const { return portal_credential_entries_; }
+    const auto& portal_credential_mounts() const { return portal_credential_mounts_; }
+    std::size_t portal_credentials_cursor() const { return portal_credentials_cursor_; }
+    std::size_t portal_credentials_detail_page() const { return portal_credentials_detail_page_; }
+    bool portal_credentials_busy() const {
+        return portal_credentials_read_job_.valid() || portal_credentials_export_job_.valid();
+    }
+    const std::string& portal_credentials_message() const { return portal_credentials_message_; }
+    lv_subject_t* portal_credentials_subject() { return portal_credentials_generation_.native(); }
+
     enum class CredentialImportView { Instructions, Devices, Fields };
     void show_credential_import_page();
     void refresh_credential_devices();
@@ -239,20 +284,38 @@ public:
     std::string screen_name(const std::string& value) const {
         return censor_enabled() ? model::censor::name(value) : value;
     }
+    std::string screen_ssid(const std::string& raw) const {
+        return format::escape_bytes_for_display(censor_enabled() ? model::censor::name(raw) : raw);
+    }
     std::string screen_mac(const std::string& value) const {
         return censor_enabled() ? model::censor::mac(value) : value;
     }
     std::string screen_identifier(const std::string& value) const {
-        return censor_enabled() ? model::censor::identifier(value) : value;
+        return format::escape_bytes_for_display(
+            censor_enabled() ? model::censor::identifier(value) : value);
     }
     std::string screen_coordinate(const std::string& value) const {
         return censor_enabled() ? model::censor::coordinate(value) : value;
     }
     std::string screen_capture_name(const std::string& value) const {
-        return censor_enabled() ? model::censor::capture_name(value) : value;
+        return format::escape_bytes_for_display(
+            censor_enabled() ? model::censor::capture_name(value) : value);
     }
     std::string screen_text(const std::string& value) const {
         return censor_enabled() ? model::censor::macs_in_text(value) : value;
+    }
+    std::string screen_secret(const std::string& value) const {
+        if (censor_enabled() && !value.empty()) return "********";
+        std::string safe = value;
+        for (auto& byte : safe)
+            if (static_cast<unsigned char>(byte) < 32 || byte == 127) byte = ' ';
+        return safe;
+    }
+    std::string screen_secret_bytes(const std::string& value) const {
+        return censor_enabled() && !value.empty() ? "********" : format::escape_bytes_for_display(value);
+    }
+    std::string screen_field(const std::string& value) const {
+        return format::escape_bytes_for_display(value);
     }
     model::AppPage current_page() const;
     void show_dashboard_page();
@@ -779,6 +842,33 @@ private:
     std::size_t portal_import_total_{};
     uint32_t portal_refresh_tick_{};
     void start_portal_listing();
+    platform::evil_portal::Session evil_portal_session_;
+    reactive::IntSubject evil_portal_generation_{0};
+    EvilPortalView evil_portal_view_{EvilPortalView::Source};
+    std::size_t evil_portal_cursor_{};
+    std::string evil_portal_ssid_, evil_portal_password_, evil_portal_message_;
+    int evil_portal_channel_{6};
+    std::vector<int> evil_portal_channels_;
+    std::vector<platform::portal::HtmlFile> evil_portal_html_;
+    std::filesystem::path evil_portal_html_path_;
+    bool evil_portal_editing_{};
+    bool evil_portal_from_ap_{};
+    std::deque<platform::evil_portal::Event> evil_portal_events_;
+    std::size_t evil_portal_capture_count_{};
+    std::size_t evil_portal_detail_page_{};
+    bool evil_portal_live_follow_{true};
+    reactive::IntSubject portal_credentials_generation_{0};
+    PortalCredentialView portal_credentials_view_{PortalCredentialView::Files};
+    std::vector<platform::portal::CredentialCaptureFile> portal_credential_files_;
+    std::vector<platform::portal::CredentialCaptureEntry> portal_credential_entries_;
+    std::vector<platform::portal::UsbMount> portal_credential_mounts_;
+    std::size_t portal_credentials_cursor_{};
+    std::size_t portal_credentials_detail_page_{};
+    std::string portal_credentials_message_, portal_credentials_selected_name_;
+    std::future<platform::portal::CredentialCaptureReadResult> portal_credentials_read_job_;
+    std::future<platform::portal::Result> portal_credentials_export_job_;
+    std::shared_ptr<std::atomic<bool>> portal_credentials_cancel_{
+        std::make_shared<std::atomic<bool>>(false)};
     reactive::IntSubject credential_import_generation_{0};
     CredentialImportView credential_import_view_{CredentialImportView::Devices};
     std::vector<platform::portal::UsbMount> credential_import_devices_;
