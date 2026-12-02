@@ -90,7 +90,7 @@ int main() {
     if (!menu.item(1).available || menu.activate() != MarauderMenuAction::OpenChannelSwitch ||
         menu.item(2).available || !menu.item(3).available) return 26;
     select_index(menu, 3);
-    if (menu.item(3).radio != model::RadioRequirement::Managed ||
+    if (menu.item(3).radio != model::RadioRequirement::Selected ||
         menu.activate() != MarauderMenuAction::OpenEvilPortal) return 26;
     menu.back();
     select_index(menu, 3);

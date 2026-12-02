@@ -724,6 +724,7 @@ class Runtime:
         self.original_up = False
         self.original_addresses = []
         self.original_routes = []
+        self.original_type = ""
         self.firewall_table = f"marauder_portal_{os.getpid()}_{config.ifindex}"
         self.firewall_active = False
         self.network, self.gateway = deterministic_network(config.ifindex)
@@ -752,8 +753,10 @@ class Runtime:
         if not available or "(disabled)" in available.group(0):
             raise ValueError("Selected channel unavailable")
         current = self._command(IW, "dev", self.config.interface, "info")
-        if not re.search(r"^\s*type managed\s*$", current, re.MULTILINE):
-            raise ValueError("Interface must be in managed mode")
+        match = re.search(r"^\s*type (\S+)\s*$", current, re.MULTILINE)
+        if not match or match.group(1) not in ("managed", "monitor"):
+            raise ValueError("Interface must be in managed or monitor mode")
+        self.original_type = match.group(1)
         if socket.if_nametoindex(self.config.interface) != self.config.ifindex:
             raise ValueError("Interface identity changed")
 
@@ -1014,6 +1017,8 @@ class Runtime:
         if self.original_managed:
             self._command(NMCLI, "dev", "set", self.config.interface, "managed", "no")
         self._command(IP, "link", "set", "dev", self.config.interface, "down")
+        if self.original_type != "managed":
+            self._command(IW, "dev", self.config.interface, "set", "type", "managed")
         self._command(IP, "addr", "flush", "dev", self.config.interface)
         self._command(IP, "link", "set", "dev", self.config.interface, "up")
         self._command(IP, "addr", "add", self.gateway + "/24", "dev", self.config.interface)
@@ -1075,7 +1080,8 @@ class Runtime:
 
             restore("address-flush", IP, "addr", "flush", "dev", self.config.interface)
             restore("link-down", IP, "link", "set", "dev", self.config.interface, "down")
-            restore("managed-mode", IW, "dev", self.config.interface, "set", "type", "managed")
+            restore("interface-mode", IW, "dev", self.config.interface, "set", "type",
+                    self.original_type or "managed")
             if self.original_managed:
                 restore("NetworkManager-autoconnect-hold", NMCLI, "dev", "set",
                         self.config.interface, "autoconnect", "no")

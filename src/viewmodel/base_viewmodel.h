@@ -230,6 +230,7 @@ public:
     const std::string& evil_portal_password() const { return evil_portal_password_; }
     int evil_portal_channel() const { return evil_portal_channel_; }
     const auto& evil_portal_html() const { return evil_portal_html_; }
+    const auto& evil_portal_networks() const { return evil_portal_networks_; }
     std::string evil_portal_html_name() const { return evil_portal_html_path_.filename().string(); }
     const auto& evil_portal_channels() const { return evil_portal_channels_; }
     const auto& evil_portal_events() const { return evil_portal_events_; }
@@ -842,6 +843,9 @@ private:
     std::size_t portal_import_total_{};
     uint32_t portal_refresh_tick_{};
     void start_portal_listing();
+    bool prepare_evil_portal_radio(const platform::wireless::AdapterInfo& adapter);
+    std::string restore_evil_portal_monitor();
+    std::string stop_evil_portal_and_restore_monitor();
     platform::evil_portal::Session evil_portal_session_;
     reactive::IntSubject evil_portal_generation_{0};
     EvilPortalView evil_portal_view_{EvilPortalView::Source};
@@ -850,6 +854,7 @@ private:
     int evil_portal_channel_{6};
     std::vector<int> evil_portal_channels_;
     std::vector<platform::portal::HtmlFile> evil_portal_html_;
+    std::vector<platform::wireless::WifiNetwork> evil_portal_networks_;
     std::filesystem::path evil_portal_html_path_;
     bool evil_portal_editing_{};
     bool evil_portal_from_ap_{};
@@ -857,6 +862,7 @@ private:
     std::size_t evil_portal_capture_count_{};
     std::size_t evil_portal_detail_page_{};
     bool evil_portal_live_follow_{true};
+    std::string evil_portal_restore_monitor_id_, evil_portal_restore_monitor_name_;
     reactive::IntSubject portal_credentials_generation_{0};
     PortalCredentialView portal_credentials_view_{PortalCredentialView::Files};
     std::vector<platform::portal::CredentialCaptureFile> portal_credential_files_;

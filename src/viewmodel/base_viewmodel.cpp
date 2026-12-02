@@ -24,6 +24,7 @@
 #include <memory>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <cstring>
 #if defined(__linux__) && !USE_DESKTOP
 #include <cerrno>
@@ -243,7 +244,7 @@ platform::MonitorSession& BaseViewModel::monitor_session_for(const std::string& 
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
-    evil_portal_session_.stop();
+    stop_evil_portal_and_restore_monitor();
     deauth_entry_ = false;
     csa_entry_ = false;
     bluetooth_session_.stop();
@@ -1972,6 +1973,42 @@ std::string BaseViewModel::selected_portal_name() const {
         portal_local_files_[portal_cursor_].name : std::string{};
 }
 
+bool BaseViewModel::prepare_evil_portal_radio(const platform::wireless::AdapterInfo& adapter) {
+    if (wifi_scan_running_) stop_wifi_capture();
+    if (!active_monitor_ids_.count(adapter.stable_id)) return true;
+    evil_portal_restore_monitor_id_ = adapter.stable_id;
+    evil_portal_restore_monitor_name_ = adapter.interface_name;
+    const auto result = monitor_session_for(adapter.stable_id).stop();
+    active_monitor_ids_.erase(adapter.stable_id);
+    if (monitor_owner_ == adapter.stable_id) monitor_owner_.clear();
+    if (result == "Monitor off") return true;
+    evil_portal_message_ = result.empty() ? "Could not release monitor mode" : result;
+    const auto restore = restore_evil_portal_monitor();
+    if (!restore.empty()) evil_portal_message_ += "; " + restore;
+    return false;
+}
+
+std::string BaseViewModel::restore_evil_portal_monitor() {
+    if (evil_portal_restore_monitor_id_.empty()) return {};
+    const auto id = std::exchange(evil_portal_restore_monitor_id_, {});
+    const auto name = std::exchange(evil_portal_restore_monitor_name_, {});
+    const auto result = monitor_session_for(id).start(name);
+    if (result == "Monitor on") {
+        active_monitor_ids_.insert(id);
+        if (model_.selected_adapter_id() == id) monitor_owner_ = id;
+        return {};
+    }
+    return result.empty() ? "Could not restore monitor mode" : result;
+}
+
+std::string BaseViewModel::stop_evil_portal_and_restore_monitor() {
+    evil_portal_session_.stop();
+    auto status = evil_portal_session_.status();
+    const auto restore = restore_evil_portal_monitor();
+    if (!restore.empty()) status += "; " + restore;
+    return status;
+}
+
 std::string BaseViewModel::delete_portal(const std::string& name) {
     if (portal_import_job_.valid() || name.empty()) return "No portal selected";
     const auto result = platform::portal::delete_local_html(name);
@@ -1982,17 +2019,11 @@ std::string BaseViewModel::delete_portal(const std::string& name) {
 }
 
 void BaseViewModel::show_evil_portal_page(std::size_t target) {
-    if (evil_portal_session_.active()) evil_portal_session_.stop();
-    if (wifi_scan_running_) stop_wifi_capture();
+    if (evil_portal_session_.active()) stop_evil_portal_and_restore_monitor();
     const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
         return adapter.stable_id == model_.selected_adapter_id();
     });
-    if (selected != adapters_.end()) {
-        if (auto active = monitor_sessions_.find(selected->stable_id); active != monitor_sessions_.end())
-            active->second->stop();
-        active_monitor_ids_.erase(selected->stable_id);
-        if (monitor_owner_ == selected->stable_id) monitor_owner_.clear();
-    }
+    evil_portal_networks_ = wifi_networks_;
     evil_portal_html_ = platform::portal::list_local_html();
     evil_portal_channels_.clear();
     if (selected != adapters_.end()) {
@@ -2014,9 +2045,9 @@ void BaseViewModel::show_evil_portal_page(std::size_t target) {
     evil_portal_editing_ = false;
     evil_portal_cursor_ = 0;
     evil_portal_message_.clear();
-    evil_portal_from_ap_ = target < wifi_networks_.size();
+    evil_portal_from_ap_ = target < evil_portal_networks_.size();
     if (evil_portal_from_ap_) {
-        const auto& ap = wifi_networks_[target];
+        const auto& ap = evil_portal_networks_[target];
         evil_portal_ssid_ = ap.raw_ssid;
         evil_portal_channel_ = ap.channel;
         if (evil_portal_ssid_.empty()) {
@@ -2061,7 +2092,7 @@ void BaseViewModel::evil_portal_move(int direction) {
     }
     std::size_t count = 0;
     switch (evil_portal_view_) {
-        case EvilPortalView::Source: count = wifi_networks_.size() + 1; break;
+        case EvilPortalView::Source: count = evil_portal_networks_.size() + 1; break;
         case EvilPortalView::Security: count = 2; break;
         case EvilPortalView::Channel: count = evil_portal_channels_.size(); break;
         case EvilPortalView::Html: count = evil_portal_html_.size(); break;
@@ -2112,8 +2143,8 @@ void BaseViewModel::evil_portal_activate() {
             if (evil_portal_cursor_ == 0) {
                 evil_portal_ssid_.clear(); evil_portal_view_ = EvilPortalView::Ssid;
                 evil_portal_editing_ = true; evil_portal_message_ = "Type custom SSID; Enter accepts";
-            } else if (evil_portal_cursor_ - 1 < wifi_networks_.size()) {
-                const auto& ap = wifi_networks_[evil_portal_cursor_ - 1];
+            } else if (evil_portal_cursor_ - 1 < evil_portal_networks_.size()) {
+                const auto& ap = evil_portal_networks_[evil_portal_cursor_ - 1];
                 evil_portal_ssid_ = ap.raw_ssid;
                 evil_portal_channel_ = ap.channel;
                 if (evil_portal_ssid_.empty()) {
@@ -2152,17 +2183,24 @@ void BaseViewModel::evil_portal_activate() {
             }
             break;
         case EvilPortalView::Review: {
-            const auto warning = collection_warning(model::RadioRequirement::Managed);
+            const auto warning = collection_warning(model::RadioRequirement::Selected);
             if (!warning.empty()) { evil_portal_message_ = warning; break; }
             const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
                 return adapter.stable_id == model_.selected_adapter_id();
             });
             if (selected == adapters_.end()) { evil_portal_message_ = "Selected WiFi adapter is unavailable"; break; }
+            if (!prepare_evil_portal_radio(*selected)) break;
             unsigned ifindex{};
             try {
                 std::size_t used{}; ifindex = static_cast<unsigned>(std::stoul(selected->ifindex, &used));
                 if (used != selected->ifindex.size()) ifindex = 0;
             } catch (...) { ifindex = 0; }
+            if (!ifindex) {
+                evil_portal_message_ = "WiFi adapter identity changed";
+                const auto restore = restore_evil_portal_monitor();
+                if (!restore.empty()) evil_portal_message_ += "; " + restore;
+                break;
+            }
             platform::evil_portal::Config config{selected->interface_name, ifindex, evil_portal_ssid_,
                 evil_portal_password_, evil_portal_channel_, evil_portal_html_path_};
             std::string error;
@@ -2171,7 +2209,11 @@ void BaseViewModel::evil_portal_activate() {
                 evil_portal_events_.clear(); evil_portal_capture_count_ = 0;
                 evil_portal_cursor_ = 0; evil_portal_detail_page_ = 0;
                 evil_portal_live_follow_ = true; evil_portal_message_ = "Starting portal";
-            } else evil_portal_message_ = error;
+            } else {
+                evil_portal_message_ = error;
+                const auto restore = restore_evil_portal_monitor();
+                if (!restore.empty()) evil_portal_message_ += "; " + restore;
+            }
             break;
         }
         case EvilPortalView::Live:
@@ -2196,8 +2238,8 @@ void BaseViewModel::evil_portal_back() {
         return;
     }
     if (evil_portal_view_ == EvilPortalView::Live) {
-        evil_portal_session_.stop(); evil_portal_view_ = EvilPortalView::Review;
-        evil_portal_message_ = evil_portal_session_.status();
+        evil_portal_message_ = stop_evil_portal_and_restore_monitor();
+        evil_portal_view_ = EvilPortalView::Review;
         evil_portal_generation_.set(evil_portal_generation_.value() + 1); return;
     }
     if (evil_portal_view_ == EvilPortalView::LiveDetail) {
@@ -2213,7 +2255,7 @@ void BaseViewModel::evil_portal_back() {
         case EvilPortalView::Review: evil_portal_view_ = EvilPortalView::Html; break;
         case EvilPortalView::Source:
             if (evil_portal_from_ap_ && wifi_scan_detail_index_ < wifi_networks_.size()) {
-                evil_portal_session_.stop();
+                stop_evil_portal_and_restore_monitor();
                 wifi_view_ = 4; wifi_operation_index_ = 7; wifi_scan_details_expanded_ = true;
                 model_.set_current_page(model::AppPage::WifiScan);
                 publish_navigation(); publish_wifi_scan();
@@ -2227,7 +2269,7 @@ void BaseViewModel::evil_portal_back() {
 }
 
 void BaseViewModel::show_portal_credentials_page() {
-    evil_portal_session_.stop();
+    stop_evil_portal_and_restore_monitor();
     portal_credentials_view_ = PortalCredentialView::Files;
     portal_credentials_cursor_ = 0;
     portal_credentials_selected_name_.clear();
@@ -4316,6 +4358,8 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
              self->evil_portal_view_ == EvilPortalView::LiveDetail)) {
             self->evil_portal_view_ = EvilPortalView::Review;
             self->evil_portal_message_ = self->evil_portal_session_.status();
+            const auto restore = self->restore_evil_portal_monitor();
+            if (!restore.empty()) self->evil_portal_message_ += "; " + restore;
             self->evil_portal_generation_.set(self->evil_portal_generation_.value() + 1);
         }
         if (self->update_job_.valid() &&

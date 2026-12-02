@@ -301,11 +301,12 @@ try:
             self.running = False
 
     class FakeRunner:
-        def __init__(self):
+        def __init__(self, interface_type="managed"):
             self.commands = []
             self.process_args = []
             self.configs = []
             self.firewall_configs = []
+            self.interface_type = interface_type
 
         def run(self, *args, timeout=8, check=True):
             self.commands.append(args)
@@ -316,7 +317,7 @@ try:
                 output = ("Supported interface modes:\n\t * managed\n\t * AP\n"
                           "Band 1:\n\t * 2412 MHz [1] (20.0 dBm)\n")
             elif args[:2] == (module.IW, "dev"):
-                output = "Interface wlan9\n\ttype managed\n"
+                output = f"Interface wlan9\n\ttype {self.interface_type}\n"
             elif args[:3] == (module.NMCLI, "-g", "GENERAL.NM-MANAGED"):
                 output = "yes\n"
             elif args[:3] == (module.NMCLI, "-g", "GENERAL.AUTOCONNECT"):
@@ -416,6 +417,22 @@ try:
                command[command.index("valid_lft") + 1] == "300sec"
                for command in fake_runner.commands)
 
+    monitor_runner = FakeRunner("monitor")
+    monitor_runtime = module.Runtime(
+        module.Config("wlan9", 17, 1, b"Lab Portal", b"", str(html_path)),
+        worker_uid, worker_gid, str(home), html, io.StringIO(), runner=monitor_runner,
+        sys_net=sys_net, http_address=("127.0.0.1", 0), run_root=str(scratch))
+    module.socket.if_nametoindex = lambda name: 17 if name == "wlan9" else 0
+    try:
+        monitor_runtime.start()
+        assert monitor_runtime.original_type == "monitor"
+        assert monitor_runtime.stop() == []
+    finally:
+        module.socket.if_nametoindex = real_if_nametoindex
+        monitor_runtime.stop()
+    assert (module.IW, "dev", "wlan9", "set", "type", "managed") in monitor_runner.commands
+    assert (module.IW, "dev", "wlan9", "set", "type", "monitor") in monitor_runner.commands
+
     class FailingRestoreRunner:
         def __init__(self):
             self.commands = []
@@ -434,6 +451,7 @@ try:
         uid, os.getgid(), str(home), html, io.StringIO(), runner=failing_runner,
         sys_net=sys_net, http_address=("127.0.0.1", 0), run_root=str(scratch))
     failing_runtime.changed = True
+    failing_runtime.original_type = "managed"
     failing_runtime.original_managed = True
     failing_runtime.original_autoconnect = False
     failing_runtime.original_state = "30"

@@ -44,7 +44,7 @@ void EvilPortalScreen::render() {
         mode == V::Html ? "Portal HTML" : mode == V::Review ? "Review Evil Portal" :
         mode == V::LiveDetail ? "Captured credential" : "Evil Portal live";
     lv_label_set_text(title_, title);
-    std::size_t total = mode == V::Source ? vm.wifi_items().size() + 1 : mode == V::Security ? 2 :
+    std::size_t total = mode == V::Source ? vm.evil_portal_networks().size() + 1 : mode == V::Security ? 2 :
         mode == V::Channel ? vm.evil_portal_channels().size() : mode == V::Html ? vm.evil_portal_html().size() :
         mode == V::Live ? vm.evil_portal_events().size() : 0;
     const auto cursor = vm.evil_portal_cursor();
@@ -95,7 +95,7 @@ void EvilPortalScreen::render() {
         std::string name, meta;
         if (mode == V::Source) {
             if (index == 0) { name = "Custom SSID"; meta = "TYPE"; }
-            else { const auto& ap = vm.wifi_items()[index - 1]; name = ap.raw_ssid.empty() ? "[hidden AP]" : vm.screen_ssid(ap.raw_ssid); meta = "CH " + std::to_string(ap.channel); }
+            else { const auto& ap = vm.evil_portal_networks()[index - 1]; name = ap.raw_ssid.empty() ? "[hidden AP]" : vm.screen_ssid(ap.raw_ssid); meta = "CH " + std::to_string(ap.channel); }
         } else if (mode == V::Security) { name = index ? "WPA2 password" : "Open network"; meta = index ? "TYPE" : "OPEN"; }
         else if (mode == V::Channel) { name = "Channel " + std::to_string(vm.evil_portal_channels()[index]); meta = "SELECT"; }
         else if (mode == V::Html) { name = vm.screen_capture_name(vm.evil_portal_html()[index].name); meta = "HTML"; }

@@ -45,7 +45,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Deauth", Color::Red, Action::OpenDeauth, Id::Main, false, true, RadioRequirement::Monitor},
         {"Channel Switch", Color::Orange, Action::OpenChannelSwitch, Id::Main, false, true, RadioRequirement::Monitor},
         {"Beacon Spam", Color::Orange, Action::None, Id::Main, false, false},
-        {"Evil Portal", Color::Magenta, Action::OpenEvilPortal, Id::Main, false, true, RadioRequirement::Managed},
+        {"Evil Portal", Color::Magenta, Action::OpenEvilPortal, Id::Main, false, true, RadioRequirement::Selected},
     };
     static const std::vector<Item> wifi_setup = {
         {"WiFi Adapter", Color::Purple, Action::OpenAdapters, Id::Main, false, true},
