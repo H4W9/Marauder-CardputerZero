@@ -99,7 +99,7 @@ void GeofenceScreen::render() {
     }
     set_key_guide(vm.geofence_editing() ?
                   (vm.geofence_field() == 1 || vm.geofence_field() == 2 ?
-                       "Type  S Sign  Del Clear  Enter Done" :
+                       "S Sign  Del Clear  Enter Done  Esc Cancel" :
                        "Type  Del Clear  Enter Done  Esc Cancel") :
                   details ? "F/X Field  Enter Edit/Save  M Here  Esc List" :
                             "F/X Slot  Enter Edit  M Mark  Del Remove");
