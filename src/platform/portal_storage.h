@@ -14,6 +14,9 @@ namespace platform::portal {
 // Bounds keep removable-media enumeration and imports predictable on the device.
 constexpr std::size_t kMaxListedFiles = 256;
 constexpr std::uint64_t kMaxImportBytes = 16ULL * 1024ULL * 1024ULL;
+constexpr std::uint64_t kMaxCredentialCaptureBytes = 16ULL * 1024ULL * 1024ULL;
+constexpr std::size_t kMaxCredentialCaptureEntries = 256;
+constexpr std::size_t kMaxCredentialCaptureFields = 64;
 
 struct Paths {
     std::filesystem::path mountinfo{"/proc/self/mountinfo"};
@@ -51,6 +54,37 @@ struct HtmlListResult {
     bool ok{};
     std::string message;
     std::vector<HtmlFile> files;
+};
+
+struct CredentialCaptureFile {
+    std::string name;
+    std::uint64_t bytes{};
+    std::int64_t modified{}; // Seconds since the Unix epoch.
+};
+
+struct CredentialCaptureField {
+    std::string name;
+    std::string value;
+};
+
+struct CredentialCaptureEntry {
+    std::string timestamp;
+    std::string client;
+    std::string html_name;
+    std::vector<CredentialCaptureField> fields;
+};
+
+struct CredentialCaptureListResult {
+    bool ok{};
+    std::string message;
+    std::vector<CredentialCaptureFile> files;
+};
+
+struct CredentialCaptureReadResult {
+    bool ok{};
+    std::string message;
+    std::vector<CredentialCaptureEntry> entries;
+    bool truncated{};
 };
 
 struct CredentialImportResult {
@@ -100,6 +134,17 @@ std::vector<HtmlFile> list_mount_html(const UsbMount& mount);
 HtmlListResult list_mount_html_isolated(const UsbMount& mount, unsigned timeout_seconds = 15);
 std::filesystem::path local_directory(const Paths& paths = {});
 std::vector<HtmlFile> list_local_html(const Paths& paths = {});
+std::filesystem::path credential_capture_directory(const Paths& paths = {});
+CredentialCaptureListResult list_credential_captures(const Paths& paths = {});
+CredentialCaptureReadResult read_credential_capture(const std::string& name,
+                                                     const Paths& paths = {},
+                                                     const std::atomic<bool>* cancel = nullptr);
+Result delete_credential_capture(const std::string& name, const Paths& paths = {});
+// Exports one app-owned evil-portal-*.jsonl capture to
+// <USB>/Marauder/credentials using a descriptor-pinned atomic commit.
+Result export_credential_capture(const UsbMount& mount, const std::string& name,
+                                 const Paths& paths = {},
+                                 const std::atomic<bool>* cancel = nullptr);
 
 // reserve_bytes must remain available after the import completes.
 Result import_html(const UsbMount& mount, const std::string& name,

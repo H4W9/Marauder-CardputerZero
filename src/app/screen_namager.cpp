@@ -19,6 +19,8 @@
 #include "pcap_files_screen.h"
 #include "recon_sessions_screen.h"
 #include "portal_files_screen.h"
+#include "evil_portal_screen.h"
+#include "portal_credentials_screen.h"
 #include "remote_id_screen.h"
 #include "map_packs_screen.h"
 #include "gps_tool_screen.h"
@@ -112,6 +114,16 @@ void ScreenManager::flush_requested_page() {
     }
 
     switch (requested_page_) {
+        case model::AppPage::EvilPortal:
+            load_screen(std::make_unique<screen::EvilPortalScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::PortalCredentials:
+            load_screen(std::make_unique<screen::PortalCredentialsScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
         case model::AppPage::Updates:
             load_screen(std::make_unique<screen::UpdatesScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;

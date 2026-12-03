@@ -111,7 +111,7 @@ void WifiScanScreen::render() {
         operations ? vm.wifi_operation_cursor() : client_list || mode == 3 ? vm.wifi_client_cursor() : cursor;
     const auto total = probe_list ? probe_requests.size() : pine_list ? pineapples.size() : pine_ops ? size_t{4} :
         csa_targets ? items.size() + 2 : deauth_targets ? deauth_stations.size() + 3 :
-        operations ? (station_ops ? size_t{3} : mode == 4 ? size_t{7} : size_t{5}) :
+        operations ? (station_ops ? size_t{3} : mode == 4 ? size_t{8} : size_t{5}) :
         filter_list ? static_cast<size_t>(platform::wireless::FrameKind::Count) + 1 :
         station_list ? stations.size() :
         (client_list || mode == 3) && clients ? clients->size() : mode == 0 ? visible_aps.size() : items.size();
@@ -265,7 +265,7 @@ void WifiScanScreen::render() {
                                        (mode == 4 ? "Record this AP" : "Record this station") :
              mode == 4 ? (index == 0 ? "Information" : index == 1 ? "Observed clients" :
                           index == 2 ? "Traffic filter" : index == 3 ? "Deauthenticate" :
-                          "Channel switch") :
+                          index == 4 ? "Channel switch" : index == 7 ? "Evil Portal" : "") :
                          (index == 0 ? "Information" : index == 1 ? "Traffic filter" : "Deauthenticate")) :
             client_list ? vm.screen_mac((*clients)[index].mac) : vm.screen_name(items[item_index].ssid);
         lv_label_set_text(row.name, name.c_str());
@@ -290,7 +290,7 @@ void WifiScanScreen::render() {
             station_ops ? (index == 2 ? "SIGNAL" : index == 1 ? "LIVE" : "VIEW") :
             operations ? (hunt_action ? "SIGNAL" : record ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
                                            name == "Traffic filter" ? "LIVE" :
-                                           (name == "Deauthenticate" || name == "Channel switch") ? "SELECT" : "VIEW") : client_list ?
+                                           (name == "Deauthenticate" || name == "Channel switch" || name == "Evil Portal") ? "SELECT" : "VIEW") : client_list ?
             std::to_string((*clients)[index].frames) + " fr  " +
                 ((*clients)[index].has_rssi ? std::to_string((*clients)[index].rssi) + "dBm" : "RSSI ?") :
             "CH " + std::to_string(items[item_index].channel) + "  " +

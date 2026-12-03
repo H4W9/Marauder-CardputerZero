@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -438,6 +439,120 @@ int main(int argc, char** argv) {
         return item.interface == "/dev/sda1";
     });
     assert(writable_drive != writable_mounts.end() && !writable_drive->read_only);
+
+    // Evil-portal captures are listed by their exact app-owned naming policy,
+    // parsed into bounded field/value pairs, and never follow links.
+    const auto credential_captures = credential_capture_directory(paths);
+    assert(credential_captures == home / "Documents" / "Marauder" / "credentials");
+    fs::create_directories(credential_captures);
+    const std::string capture_name = "evil-portal-20261201T235800Z-123.jsonl";
+    const std::string capture_payload =
+        "{\"timestamp\":\"2026-12-01T23:58:01+00:00\",\"client\":\"10.77.1.2\","
+        "\"html\":\"login.html\",\"fields\":{\"user\":[\"alice\"],"
+        "\"password\":[\"pa\\nss\",\"\\u2603\"]}}\n";
+    put(credential_captures / capture_name, capture_payload);
+    put(credential_captures / "evil-portal-.jsonl", capture_payload);
+    put(credential_captures / "evil-portal-wrong.JSONL", capture_payload);
+    put(credential_captures / "other.jsonl", capture_payload);
+    const auto outside_capture = scratch / "outside-capture";
+    put(outside_capture, capture_payload);
+    fs::create_symlink(outside_capture,
+                       credential_captures / "evil-portal-symlink.jsonl");
+    fs::create_hard_link(outside_capture,
+                         credential_captures / "evil-portal-hardlink.jsonl");
+
+    auto capture_files = list_credential_captures(paths);
+    assert(capture_files.ok && capture_files.files.size() == 1);
+    assert(capture_files.files[0].name == capture_name);
+    assert(capture_files.files[0].bytes == capture_payload.size());
+    assert(capture_files.files[0].modified > 0);
+    for (unsigned index = 0; index <= kMaxListedFiles; ++index) {
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "z%03u", index);
+        put(credential_captures / (std::string("evil-portal-") + suffix + ".jsonl"), capture_payload);
+    }
+    const auto capped_files = list_credential_captures(paths);
+    assert(capped_files.ok && capped_files.files.size() == kMaxListedFiles);
+    assert(capped_files.message == "Showing the first 256 credential captures");
+    assert(capped_files.files.front().name == capture_name);
+    assert(capped_files.files.back().name == "evil-portal-z254.jsonl");
+    for (unsigned index = 0; index <= kMaxListedFiles; ++index) {
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "z%03u", index);
+        fs::remove(credential_captures / (std::string("evil-portal-") + suffix + ".jsonl"));
+    }
+    auto capture_entries = read_credential_capture(capture_name, paths);
+    assert(capture_entries.ok && !capture_entries.truncated && capture_entries.entries.size() == 1);
+    assert(capture_entries.entries[0].timestamp == "2026-12-01T23:58:01+00:00");
+    assert(capture_entries.entries[0].client == "10.77.1.2");
+    assert(capture_entries.entries[0].html_name == "login.html");
+    assert(capture_entries.entries[0].fields.size() == 3);
+    assert(capture_entries.entries[0].fields[0].name == "user" &&
+           capture_entries.entries[0].fields[0].value == "alice");
+    assert(capture_entries.entries[0].fields[1].name == "password" &&
+           capture_entries.entries[0].fields[1].value == "pa\nss");
+    assert(capture_entries.entries[0].fields[2].value == "\xe2\x98\x83");
+    std::atomic<bool> cancel_credentials{true};
+    const auto cancelled_read = read_credential_capture(capture_name, paths, &cancel_credentials);
+    assert(!cancelled_read.ok && cancelled_read.message == "Credential capture read cancelled");
+    assert(!read_credential_capture("../" + capture_name, paths).ok);
+    assert(!read_credential_capture("evil-portal-symlink.jsonl", paths).ok);
+    assert(!read_credential_capture("evil-portal-hardlink.jsonl", paths).ok);
+
+    const auto malformed_capture = "evil-portal-malformed.jsonl";
+    put(credential_captures / malformed_capture,
+        "{\"timestamp\":\"x\",\"client\":\"y\",\"fields\":{\"a\":[1]}}\n");
+    assert(!read_credential_capture(malformed_capture, paths).ok);
+    put(credential_captures / malformed_capture,
+        "{\"timestamp\":\"x\",\"client\":\"y\",\"fields\":{\"a\":[\"b\"]}}");
+    assert(!read_credential_capture(malformed_capture, paths).ok);
+    fs::remove(credential_captures / malformed_capture);
+
+    const auto bounded_capture = "evil-portal-bounded.jsonl";
+    std::string bounded_payload;
+    const std::string bounded_line =
+        "{\"timestamp\":\"x\",\"client\":\"y\",\"fields\":{\"a\":[\"b\"]}}\n";
+    for (std::size_t i = 0; i < kMaxCredentialCaptureEntries + 1; ++i)
+        bounded_payload += bounded_line;
+    put(credential_captures / bounded_capture, bounded_payload);
+    auto bounded_entries = read_credential_capture(bounded_capture, paths);
+    assert(bounded_entries.ok && bounded_entries.truncated);
+    assert(bounded_entries.entries.size() == kMaxCredentialCaptureEntries);
+    assert(delete_credential_capture(bounded_capture, paths).ok);
+    assert(!fs::exists(credential_captures / bounded_capture));
+    assert(!delete_credential_capture("evil-portal-symlink.jsonl", paths).ok);
+    assert(!delete_credential_capture("evil-portal-hardlink.jsonl", paths).ok);
+    assert(!delete_credential_capture("../" + capture_name, paths).ok);
+
+    // Credential exports use the descriptor-pinned USB identity and an atomic
+    // staged rename into USB/Marauder/credentials.
+    assert(!export_credential_capture(*portal_drive, capture_name, paths).ok);
+    const auto cancelled_credential_export = export_credential_capture(
+        *writable_drive, capture_name, paths, &cancel_credentials);
+    assert(!cancelled_credential_export.ok &&
+           cancelled_credential_export.message == "Credential export cancelled");
+    assert(export_credential_capture(*writable_drive, capture_name, paths).ok);
+    const auto exported_capture = mount / "Marauder" / "credentials" / capture_name;
+    assert(contents(exported_capture) == capture_payload);
+    put(exported_capture, "old-capture");
+    assert(export_credential_capture(*writable_drive, capture_name, paths).ok);
+    assert(contents(exported_capture) == capture_payload);
+    const auto outside_usb_capture = scratch / "outside-usb-capture";
+    put(outside_usb_capture, "outside-safe");
+    fs::remove(exported_capture);
+    fs::create_symlink(outside_usb_capture, exported_capture);
+    assert(!export_credential_capture(*writable_drive, capture_name, paths).ok);
+    assert(contents(outside_usb_capture) == "outside-safe");
+    fs::remove(exported_capture);
+    auto stale_credential_mount = *writable_drive;
+    stale_credential_mount.disk_sequence = "stale";
+    assert(!export_credential_capture(stale_credential_mount, capture_name, paths).ok);
+    assert(!export_credential_capture(*writable_drive, "../" + capture_name, paths).ok);
+    for (const auto& entry : fs::directory_iterator(mount / "Marauder" / "credentials"))
+        assert(entry.path().filename().string().rfind(".credential-export-", 0) != 0);
+    assert(delete_credential_capture(capture_name, paths).ok);
+    assert(!fs::exists(credential_captures / capture_name));
+
     const auto captures = scratch / "captures";
     fs::create_directory(captures);
     put(captures / "capture.pcap", "pcap-one");

@@ -45,7 +45,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Deauth", Color::Red, Action::OpenDeauth, Id::Main, false, true, RadioRequirement::Monitor},
         {"Channel Switch", Color::Orange, Action::OpenChannelSwitch, Id::Main, false, true, RadioRequirement::Monitor},
         {"Beacon Spam", Color::Orange, Action::None, Id::Main, false, false},
-        {"Evil Portal", Color::Magenta, Action::None, Id::Main, false, false},
+        {"Evil Portal", Color::Magenta, Action::OpenEvilPortal, Id::Main, false, true, RadioRequirement::Selected},
     };
     static const std::vector<Item> wifi_setup = {
         {"WiFi Adapter", Color::Purple, Action::OpenAdapters, Id::Main, false, true},
@@ -123,6 +123,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Recon sessions", Color::Cyan, Action::OpenReconSessions, Id::Main, false, true},
         {"Wardrive logs", Color::Green, Action::OpenWardriveFiles, Id::Main, false, true},
         {"Portal HTML", Color::Magenta, Action::OpenPortalFiles, Id::Main, false, true},
+        {"Portal credentials", Color::Orange, Action::OpenPortalCredentials, Id::Main, false, true},
         {"Keep free", Color::Blue, Action::Reserve, Id::Main, false, true},
         {"Image cache", Color::Purple, Action::CycleCache, Id::Main, false, true},
     };

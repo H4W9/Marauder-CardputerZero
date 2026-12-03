@@ -77,7 +77,7 @@ public:
 private:
     enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
-                              DeleteWardrive, UploadWigle, UploadWdg, UploadBoth, UploadAll };
+                              DeleteWardrive, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
     std::string pending_portal_name_;
     void show_confirmation(const std::string& message, const char* accept, DialogAction action) {
@@ -140,15 +140,18 @@ private:
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
                     else if (dialog_action_ == DialogAction::DeletePcap || dialog_action_ == DialogAction::DeletePortal ||
-                             dialog_action_ == DialogAction::DeleteWardrive || dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
+                             dialog_action_ == DialogAction::DeletePortalCredentials || dialog_action_ == DialogAction::DeleteWardrive ||
+                             dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
                              dialog_action_ == DialogAction::UploadBoth || dialog_action_ == DialogAction::UploadAll) {
                         const auto result = dialog_action_ == DialogAction::DeletePcap ? view_model_.delete_selected_pcap() :
                             dialog_action_ == DialogAction::DeletePortal ? view_model_.delete_portal(pending_portal_name_) :
+                            dialog_action_ == DialogAction::DeletePortalCredentials ? view_model_.delete_selected_portal_credentials() :
                             dialog_action_ == DialogAction::DeleteWardrive ? view_model_.delete_selected_wardrive() :
                             dialog_action_ == DialogAction::UploadAll ? view_model_.upload_pending_wardrive() :
                             view_model_.upload_selected_wardrive(dialog_action_ == DialogAction::UploadWigle ? "wigle" :
                                                                  dialog_action_ == DialogAction::UploadWdg ? "wdg" : "both");
                         const bool okay = result == "Capture deleted" || result == "Portal deleted" ||
+                            result == "Credential capture deleted" ||
                             result == "Wardrive log deleted" ||
                             result.rfind("Uploading ", 0) == 0;
                         toast_->show(result, okay ? view::widgets::ToastTone::Success : view::widgets::ToastTone::Error, 3200);
@@ -169,6 +172,10 @@ private:
         }
         if (view_model_.editing_credential()) {
             if (!long_pressed) view_model_.credential_key(key);
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::EvilPortal && view_model_.evil_portal_editing()) {
+            if (!long_pressed) view_model_.evil_portal_key(key);
             return true;
         }
         if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_search_editing()) {
@@ -336,6 +343,14 @@ private:
                 (view_model_.portal_mounting() || view_model_.portal_listing())) return true;
             if (view_model_.current_page() == model::AppPage::PortalFiles && view_model_.portal_can_back()) {
                 view_model_.portal_back();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::EvilPortal) {
+                view_model_.evil_portal_back();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::PortalCredentials) {
+                view_model_.portal_credentials_back();
                 return true;
             }
             if (view_model_.current_page() == model::AppPage::WifiScan &&
@@ -581,6 +596,29 @@ private:
                     show_confirmation("Delete selected portal HTML?", "Enter  Delete", DialogAction::DeletePortal);
                 return true;
             }
+            return true;
+        }
+
+        if (view_model_.current_page() == model::AppPage::EvilPortal) {
+            if (action == NavigationAction::Previous) view_model_.evil_portal_move(-1);
+            else if (action == NavigationAction::Next) view_model_.evil_portal_move(1);
+            else if (action == NavigationAction::Primary) view_model_.evil_portal_activate();
+            else if (action == NavigationAction::Back) view_model_.evil_portal_back();
+            else return false;
+            return true;
+        }
+
+        if (view_model_.current_page() == model::AppPage::PortalCredentials) {
+            if (action == NavigationAction::Previous) view_model_.portal_credentials_move(-1);
+            else if (action == NavigationAction::Next) view_model_.portal_credentials_move(1);
+            else if (key == LV_KEY_ENTER || (action == NavigationAction::Primary && key != LV_KEY_ENTER))
+                view_model_.portal_credentials_activate();
+            else if (action == NavigationAction::Back) view_model_.portal_credentials_back();
+            else if (key == 'r' || key == 'R') view_model_.refresh_portal_credentials();
+            else if (key == 'e' || key == 'E') view_model_.portal_credentials_show_export();
+            else if (key == LV_KEY_DEL && !view_model_.selected_portal_credentials_name().empty())
+                show_confirmation("Delete selected portal credentials?", "Enter  Delete", DialogAction::DeletePortalCredentials);
+            else return false;
             return true;
         }
 

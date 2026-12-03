@@ -2,3 +2,4 @@
 %sudo ALL=(root) NOPASSWD: /usr/lib/marauder/monitor-session
 %sudo ALL=(root) NOPASSWD: /usr/lib/marauder/ble-hci-monitor
 %sudo ALL=(root) NOPASSWD: /usr/lib/marauder/app-updater install
+%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/evil-portal-session ""

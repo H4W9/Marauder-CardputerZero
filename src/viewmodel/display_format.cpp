@@ -171,6 +171,24 @@ std::string clip_for_display(const std::string& value, std::size_t max_columns) 
     return clipped;
 }
 
+std::string escape_bytes_for_display(const std::string& value) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (const unsigned char byte : value) {
+        if (byte >= 0x20 && byte <= 0x7e && byte != '\\') {
+            escaped.push_back(static_cast<char>(byte));
+        } else if (byte == '\\') {
+            escaped += "\\\\";
+        } else {
+            escaped += "\\x";
+            escaped.push_back(hex[byte >> 4]);
+            escaped.push_back(hex[byte & 0x0f]);
+        }
+    }
+    return escaped;
+}
+
 std::string menu_row_label(const std::string& label, bool available) {
     return label + (available ? "" : "  [soon]");
 }

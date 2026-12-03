@@ -15,6 +15,8 @@ namespace viewmodel::format {
 
 std::string clip_for_display(const std::string& value, std::size_t max_columns);
 std::size_t display_width(const std::string& value);
+// Produces ASCII-only text for byte-oriented values such as raw 802.11 SSIDs.
+std::string escape_bytes_for_display(const std::string& value);
 std::string menu_row_label(const std::string& label, bool available);
 
 std::string system_info_page(const platform::diagnostics::Snapshot& snapshot,
