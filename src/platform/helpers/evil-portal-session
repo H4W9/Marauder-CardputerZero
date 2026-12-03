@@ -542,6 +542,21 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
                 fields.setdefault(raw_name, []).append(raw_value)
         return not fields or self.server.capture.capture(self.client_address[0], fields)
 
+    @staticmethod
+    def _submitted_fields(path, pairs):
+        """Ignore captive-probe/cache-buster queries while recognizing login submissions."""
+        names = {name.casefold() for name, _value in pairs if name}
+        credential_names = {
+            "email", "login", "pass", "password", "passwd", "pwd", "user", "username",
+        }
+        return path.casefold() == "/capture" or bool(names & credential_names)
+
+    def _serve_portal(self, include_body=True):
+        html = self.server.capture.html
+        self._headers(len(html))
+        if include_body:
+            self.wfile.write(html)
+
     def do_GET(self):
         target = urllib.parse.urlsplit(self.path)
         path = target.path
@@ -555,25 +570,20 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 self.send_error(400)
                 return
-            if not self._capture_pairs(pairs):
-                self.server.shutdown()
-                self.send_error(503)
+            if self._submitted_fields(path, pairs):
+                if not self._capture_pairs(pairs):
+                    self.server.shutdown()
+                    self.send_error(503)
+                    return
+                self._redirect()
                 return
-            self._redirect()
-            return
-        if path not in ("/", "/index.html", "/index.htm"):
-            self._redirect()
-            return
-        html = self.server.capture.html
-        self._headers(len(html))
-        self.wfile.write(html)
+        # Return the selected portal for Apple, Android, Windows, and other
+        # captive-network probe paths. A non-success body triggers their UI
+        # more reliably than a host-dependent redirect chain.
+        self._serve_portal()
 
     def do_HEAD(self):
-        path = urllib.parse.urlsplit(self.path).path
-        if path not in ("/", "/index.html", "/index.htm"):
-            self._redirect()
-            return
-        self._headers(len(self.server.capture.html))
+        self._serve_portal(include_body=False)
 
     def do_POST(self):
         if self.headers.get("Transfer-Encoding"):

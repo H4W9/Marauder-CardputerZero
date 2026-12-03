@@ -197,8 +197,20 @@ try:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         connection.request("GET", "/generate_204")
         response = connection.getresponse()
-        assert response.status == 302
-        response.read()
+        assert response.status == 200 and response.read() == html
+        connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        connection.request("GET", "/hotspot-detect.html?cache=123")
+        response = connection.getresponse()
+        assert response.status == 200 and response.read() == html
+        connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        connection.request("HEAD", "/connecttest.txt")
+        response = connection.getresponse()
+        assert response.status == 200 and int(response.getheader("Content-Length")) == len(html)
+        assert response.read() == b""
         connection.close()
 
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
