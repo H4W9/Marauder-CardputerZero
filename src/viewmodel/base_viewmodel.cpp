@@ -13,6 +13,7 @@
 #include "wardrive_plan.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <fstream>
 #include <cstdio>
@@ -118,6 +119,16 @@ void edit_recon_query(std::string& query, uint32_t key) {
     } else if (key >= 32 && key <= 126 && query.size() < 24) {
         query.push_back(static_cast<char>(key));
     }
+}
+std::string geofence_coordinate_text(int32_t e7) {
+    char text[24]{};
+    std::snprintf(text, sizeof(text), "%.7f", static_cast<double>(e7) / 1e7);
+    return text;
+}
+std::string geofence_radius_text(unsigned feet) {
+    char text[20]{};
+    std::snprintf(text, sizeof(text), "%.3f", feet / 5280.0);
+    return text;
 }
 }
 
@@ -1180,12 +1191,125 @@ void BaseViewModel::show_pineapple_page() {
     if (pineapple_items_.empty()) start_wifi_scan();
     else { wifi_scan_error_.clear(); publish_wifi_scan(); }
 }
+void BaseViewModel::show_geofences_page() {
+    geofence_cursor_ = 0;
+    geofence_details_ = geofence_editing_ = false;
+    geofence_message_.clear();
+    model_.set_current_page(model::AppPage::Geofences);
+    publish_navigation();
+    geofence_generation_.set(geofence_generation_.value() + 1);
+}
+void BaseViewModel::move_geofence(int direction) {
+    if (!direction) return;
+    if (geofence_details_)
+        geofence_field_ = (geofence_field_ + (direction < 0 ? 5 : 1)) % 6;
+    else geofence_cursor_ = (geofence_cursor_ + (direction < 0 ? model::kMaxGeofences - 1 : 1)) %
+                            model::kMaxGeofences;
+    geofence_generation_.set(geofence_generation_.value() + 1);
+}
+void BaseViewModel::select_geofence() {
+    if (!geofence_details_) {
+        const auto& fence = model_.geofences()[geofence_cursor_];
+        geofence_fields_ = {fence.name, fence.name.empty() ? "" : geofence_coordinate_text(fence.latitude_e7),
+                            fence.name.empty() ? "" : geofence_coordinate_text(fence.longitude_e7),
+                            fence.name.empty() ? "0.100" : geofence_radius_text(fence.radius_feet)};
+        geofence_enabled_draft_ = fence.name.empty() || fence.enabled;
+        geofence_field_ = 0;
+        geofence_details_ = true;
+        geofence_message_.clear();
+    } else if (geofence_field_ < 4) {
+        geofence_input_backup_ = geofence_fields_[geofence_field_];
+        geofence_editing_ = true;
+    } else if (geofence_field_ == 4) geofence_enabled_draft_ = !geofence_enabled_draft_;
+    else {
+        model::Geofence fence;
+        fence.name = geofence_fields_[0];
+        fence.enabled = geofence_enabled_draft_;
+        if (!model::parse_geofence_coordinate(geofence_fields_[1], true, fence.latitude_e7) ||
+            !model::parse_geofence_coordinate(geofence_fields_[2], false, fence.longitude_e7) ||
+            !model::parse_geofence_radius(geofence_fields_[3], fence.radius_feet) ||
+            !model::valid_geofence(fence)) geofence_message_ = "Check name, coordinates and radius";
+        else if (!model_.save_geofence(geofence_cursor_, fence)) geofence_message_ = "Could not save geofence";
+        else {
+            geofence_cache_valid_ = false;
+            geofence_details_ = false;
+            geofence_message_ = "Geofence saved";
+        }
+    }
+    geofence_generation_.set(geofence_generation_.value() + 1);
+}
+void BaseViewModel::mark_geofence_here() {
+    int32_t lat{}, lon{};
+    if (!gps_session_.position(lat, lon)) geofence_message_ = "GPS fix required to mark here";
+    else {
+        if (!geofence_details_) select_geofence();
+        geofence_fields_[1] = geofence_coordinate_text(lat);
+        geofence_fields_[2] = geofence_coordinate_text(lon);
+        if (geofence_fields_[0].empty()) geofence_fields_[0] = "Fence " + std::to_string(geofence_cursor_ + 1);
+        geofence_field_ = 0;
+        geofence_message_ = "Center marked; name and save";
+    }
+    geofence_generation_.set(geofence_generation_.value() + 1);
+}
+void BaseViewModel::geofence_key(uint32_t key) {
+    if (!geofence_editing_ || geofence_field_ >= 4) return;
+    auto& value = geofence_fields_[geofence_field_];
+    if (key == LV_KEY_ESC) { value = geofence_input_backup_; geofence_editing_ = false; }
+    else if (key == LV_KEY_ENTER) geofence_editing_ = false;
+    else if (key == LV_KEY_DEL) value.clear();
+    else if (key == LV_KEY_BACKSPACE) { if (!value.empty()) value.pop_back(); }
+    else if (key >= 32 && key <= 126 && value.size() < (geofence_field_ == 0 ? 32u : 16u) &&
+             (geofence_field_ == 0 || std::string("0123456789-.").find(static_cast<char>(key)) != std::string::npos))
+        value.push_back(static_cast<char>(key));
+    geofence_generation_.set(geofence_generation_.value() + 1);
+}
+void BaseViewModel::geofence_back() {
+    if (geofence_details_) {
+        geofence_details_ = false;
+        geofence_message_.clear();
+        geofence_generation_.set(geofence_generation_.value() + 1);
+    } else show_dashboard_page();
+}
+bool BaseViewModel::delete_selected_geofence() {
+    const bool removed = model_.delete_geofence(geofence_cursor_);
+    geofence_message_ = removed ? "Geofence deleted" : "Could not delete geofence";
+    if (removed) { geofence_cache_valid_ = false; geofence_details_ = false; }
+    geofence_generation_.set(geofence_generation_.value() + 1);
+    return removed;
+}
+std::optional<model::GeofenceHit> BaseViewModel::geofence_at(int32_t lat, int32_t lon) const {
+    if (!geofence_cache_valid_ || lat != geofence_cache_lat_ || lon != geofence_cache_lon_) {
+        geofence_cache_ = model::nearest_geofence(model_.geofences(), lat, lon);
+        geofence_cache_lat_ = lat;
+        geofence_cache_lon_ = lon;
+        geofence_cache_valid_ = true;
+    }
+    return geofence_cache_;
+}
+std::optional<model::GeofenceHit> BaseViewModel::current_geofence() const {
+    int32_t lat{}, lon{};
+    return gps_session_.position(lat, lon) ? geofence_at(lat, lon) : std::nullopt;
+}
+std::string BaseViewModel::geofence_status_label() const {
+    const bool configured = std::any_of(model_.geofences().begin(), model_.geofences().end(),
+        [](const auto& fence) { return fence.enabled && model::valid_geofence(fence); });
+    if (!configured) return "GF OFF";
+    int32_t lat{}, lon{};
+    if (!gps_session_.position(lat, lon)) return "GF GPS WAIT";
+    const auto hit = geofence_at(lat, lon);
+    if (!hit) return "GF OFF";
+    return std::string(hit->inside ? "IN " : "OUT ") +
+        model::geofence_distance_label(hit->distance_feet) + " " +
+        screen_name(model_.geofences()[hit->index].name).substr(0, 8);
+}
+
 void BaseViewModel::show_gps_tool(GpsTool tool) {
     bluetooth_session_.stop();
     bluetooth_seen_.clear();
     wardrive_channels_.clear();
     wardrive_sightings_.clear();
     wardrive_route_.clear();
+    wardrive_route_gap_ = true;
     wardrive_map_points_.clear();
     wardrive_plotted_.clear();
     wardrive_view_ = 0;
@@ -1251,6 +1375,7 @@ void BaseViewModel::toggle_gps_recording() {
                 wardrive_channel_offset_ = 0;
                 wardrive_sightings_.clear();
                 wardrive_route_.clear();
+                wardrive_route_gap_ = true;
                 wardrive_map_points_.clear();
                 wardrive_plotted_.clear();
             }
@@ -1275,6 +1400,7 @@ void BaseViewModel::update_gps_tool() {
         for (const auto& item : bluetooth_session_.poll(bluetooth_state)) {
             int32_t lat{}, lon{};
             if (!gps_session_.position(lat, lon)) continue;
+            if (geofence_blocks(lat, lon)) continue;
             if (!gps_log_.bluetooth_device(item.address, item.name, item.rssi,
                                             item.address_type, lat, lon)) {
                 bluetooth_session_.stop();
@@ -1297,8 +1423,12 @@ void BaseViewModel::update_gps_tool() {
     const bool fix = gps_session_.position(lat, lon);
     if (gps_log_.active() && fix) {
         if (wardrive_session_) {
-            if (wardrive_route_.size() == 2048) wardrive_route_.pop_front();
-            wardrive_route_.push_back({lat, lon, false});
+            if (geofence_blocks(lat, lon)) wardrive_route_gap_ = true;
+            else {
+                if (wardrive_route_.size() == 2048) wardrive_route_.pop_front();
+                wardrive_route_.push_back({lat, lon, false, wardrive_route_gap_});
+                wardrive_route_gap_ = false;
+            }
         }
         bool written = true;
         if (gps_tool_ == GpsTool::Track) written = gps_log_.position(lat, lon);
@@ -1312,7 +1442,10 @@ void BaseViewModel::update_gps_tool() {
         else if (bluetooth_session_.active())
             gps_tool_message_ = "Recording Bluetooth; WiFi unavailable";
         else gps_tool_message_ = "Collection adapters unavailable";
-    } else if (gps_log_.active()) gps_tool_message_ = "Recording; waiting for GPS fix";
+    } else if (gps_log_.active()) {
+        if (wardrive_session_) wardrive_route_gap_ = true;
+        gps_tool_message_ = "Recording; waiting for GPS fix";
+    }
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::add_wardrive_sighting(bool bluetooth, const std::string& name, const std::string& address) {
@@ -2985,6 +3118,7 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case Action::OpenGpsInfo: show_gps_tool(GpsTool::Info); break;
         case Action::OpenWardrive: show_gps_tool(GpsTool::Wardrive); break;
+        case Action::OpenGeofences: show_geofences_page(); break;
         case Action::OpenGpsTrack: show_gps_tool(GpsTool::Track); break;
         case model::MarauderMenuAction::OpenPineapple:
             show_pineapple_page();
@@ -4799,7 +4933,7 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
         // The bounded recon list must not limit a wardrive's counts or CSV rows.
         if (wardrive_session_ && gps_log_.active() && frame.beacon) {
             int32_t lat{}, lon{};
-            if (gps_session_.position(lat, lon)) {
+            if (gps_session_.position(lat, lon) && !geofence_blocks(lat, lon)) {
                 const auto frequency = frame.advertised_frequency_mhz ?
                     frame.advertised_frequency_mhz : frame.frequency_mhz;
                 if (!gps_log_.access_point(frame.bssid,

@@ -100,6 +100,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Channel dwell", Color::Green, Action::CycleWardriveDwell, Id::Main, false, true},
         {"Priority channels", Color::Yellow, Action::CycleWardrivePriority, Id::Main, false, true},
         {"WiFi adapters", Color::Cyan, Action::CycleWardriveAdapters, Id::Main, false, true},
+        {"Geofences", Color::Magenta, Action::OpenGeofences, Id::Main, false, true},
     };
     static const std::vector<Item> display = {
         {"Brightness", Color::Green, Action::Brightness, Id::Main, false, true},

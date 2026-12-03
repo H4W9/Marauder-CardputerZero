@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "geofence.h"
+#include <array>
 #include <string>
 #include <set>
 
@@ -26,6 +28,7 @@ enum class AppPage {
     PortalFiles,
     RemoteId,
     GpsTool,
+    Geofences,
     MapPacks,
     BluetoothCapture,
     CredentialImport,
@@ -82,6 +85,9 @@ public:
     bool cycle_wardrive_dwell();
     bool cycle_wardrive_priority();
     bool cycle_wardrive_adapters();
+    const std::array<Geofence, kMaxGeofences>& geofences() const { return geofences_; }
+    bool save_geofence(std::size_t index, const Geofence& fence);
+    bool delete_geofence(std::size_t index);
     const std::set<std::string>& monitor_preferences() const { return monitor_preferences_; }
     bool set_monitor_preference(const std::string& stable_id, bool enabled);
     unsigned map_zoom() const { return map_zoom_; }
@@ -103,6 +109,7 @@ private:
     unsigned wardrive_dwell_ms_{650};
     unsigned wardrive_priority_{};
     bool wardrive_all_idle_adapters_{true};
+    std::array<Geofence, kMaxGeofences> geofences_{};
     std::set<std::string> monitor_preferences_;
     unsigned map_zoom_{6};
     unsigned map_pack_{};

@@ -77,7 +77,7 @@ public:
 private:
     enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
-                              DeleteWardrive, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
+                              DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
     std::string pending_portal_name_;
     void show_confirmation(const std::string& message, const char* accept, DialogAction action) {
@@ -139,6 +139,7 @@ private:
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
+                    else if (dialog_action_ == DialogAction::DeleteGeofence) view_model_.delete_selected_geofence();
                     else if (dialog_action_ == DialogAction::DeletePcap || dialog_action_ == DialogAction::DeletePortal ||
                              dialog_action_ == DialogAction::DeletePortalCredentials || dialog_action_ == DialogAction::DeleteWardrive ||
                              dialog_action_ == DialogAction::UploadWigle || dialog_action_ == DialogAction::UploadWdg ||
@@ -172,6 +173,10 @@ private:
         }
         if (view_model_.editing_credential()) {
             if (!long_pressed) view_model_.credential_key(key);
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::Geofences && view_model_.geofence_editing()) {
+            if (!long_pressed) view_model_.geofence_key(key);
             return true;
         }
         if (view_model_.current_page() == model::AppPage::EvilPortal && view_model_.evil_portal_editing()) {
@@ -296,6 +301,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::Geofences) {
+                view_model_.geofence_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::ReconSessions) {
                 view_model_.recon_back();
                 return true;
@@ -671,6 +680,17 @@ private:
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Primary && key != LV_KEY_ENTER)
                 view_model_.scroll_wardrive_assignment(1);
             else if (key == LV_KEY_ENTER) view_model_.toggle_gps_recording();
+            return true;
+        }
+
+        if (view_model_.current_page() == model::AppPage::Geofences) {
+            if (action == NavigationAction::Previous) view_model_.move_geofence(-1);
+            else if (action == NavigationAction::Next) view_model_.move_geofence(1);
+            else if (key == LV_KEY_ENTER) view_model_.select_geofence();
+            else if (key == 'm' || key == 'M') view_model_.mark_geofence_here();
+            else if (key == LV_KEY_DEL && !view_model_.geofence_details() &&
+                     !view_model_.geofences()[view_model_.geofence_cursor()].name.empty())
+                show_confirmation("Delete this wardrive geofence?", "Enter  Delete", DialogAction::DeleteGeofence);
             return true;
         }
 

@@ -15,7 +15,7 @@ private:
     void render();
     void render_wardrive_map();
     void draw_wardrive_map(lv_event_t* event);
-    lv_obj_t *heading_{}, *state_{}, *summary_card_{}, *status_{}, *position_{}, *detail_{},
+    lv_obj_t *heading_{}, *state_{}, *geofence_badge_{}, *summary_card_{}, *status_{}, *position_{}, *detail_{},
              *wifi_card_{}, *bluetooth_card_{}, *total_card_{}, *wifi_count_{},
              *bluetooth_count_{}, *total_count_{}, *wardrive_status_{}, *message_{}, *file_{};
     lv_obj_t *map_{}, *map_plot_{}, *map_hint_{}, *map_credit_{}, *map_meta_{},

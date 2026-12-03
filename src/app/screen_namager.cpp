@@ -24,6 +24,7 @@
 #include "remote_id_screen.h"
 #include "map_packs_screen.h"
 #include "gps_tool_screen.h"
+#include "geofence_screen.h"
 #include "bluetooth_capture_screen.h"
 #include "credential_import_screen.h"
 #include "updates_screen.h"
@@ -166,6 +167,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::GpsTool:
             load_screen(std::make_unique<screen::GpsToolScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::Geofences:
+            load_screen(std::make_unique<screen::GeofenceScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

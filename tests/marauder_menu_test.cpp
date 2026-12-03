@@ -163,13 +163,14 @@ int main() {
         if (!select_index(menu, i) || menu.activate() != location_actions[i]) return 61 + static_cast<int>(i);
     }
     select_index(menu, 5);
-    if (menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 3) return 66;
+    if (menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 4) return 66;
     const MarauderMenuAction wardrive_actions[] = {
         MarauderMenuAction::CycleWardriveDwell,
         MarauderMenuAction::CycleWardrivePriority,
         MarauderMenuAction::CycleWardriveAdapters,
+        MarauderMenuAction::OpenGeofences,
     };
-    for (std::size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (!select_index(menu, i) || menu.activate() != wardrive_actions[i]) return 67 + static_cast<int>(i);
     }
     menu.back();
