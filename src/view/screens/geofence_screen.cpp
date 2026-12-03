@@ -77,7 +77,7 @@ void GeofenceScreen::render() {
             if (index < 4) {
                 value = vm.geofence_fields()[index];
                 if (index == 0) value = vm.screen_name(value);
-                else if ((index == 1 || index == 2) && !vm.geofence_editing())
+                else if (index == 1 || index == 2)
                     value = vm.screen_coordinate(value);
                 if (vm.geofence_editing() && index == cursor) value += "_";
             } else value = index == 4 ? (vm.geofence_enabled_draft() ? "ON" : "OFF") : "Enter to save";
