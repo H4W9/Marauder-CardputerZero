@@ -1258,6 +1258,11 @@ void BaseViewModel::geofence_key(uint32_t key) {
     else if (key == LV_KEY_ENTER) geofence_editing_ = false;
     else if (key == LV_KEY_DEL) value.clear();
     else if (key == LV_KEY_BACKSPACE) { if (!value.empty()) value.pop_back(); }
+    else if (geofence_field_ >= 1 && geofence_field_ <= 2 &&
+             (key == 's' || key == 'S')) {
+        if (!value.empty() && value.front() == '-') value.erase(0, 1);
+        else value.insert(0, 1, '-');
+    }
     else if (key >= 32 && key <= 126 && value.size() < (geofence_field_ == 0 ? 32u : 16u) &&
              (geofence_field_ == 0 || std::string("0123456789-.").find(static_cast<char>(key)) != std::string::npos))
         value.push_back(static_cast<char>(key));

@@ -97,7 +97,10 @@ void GeofenceScreen::render() {
         lv_obj_set_style_border_color(row.box, selected ? colors.primary : colors.border, 0);
         lv_obj_set_style_text_color(row.name, selected ? colors.primary : colors.text, 0);
     }
-    set_key_guide(vm.geofence_editing() ? "Type  Del Clear  Enter Done  Esc Cancel" :
+    set_key_guide(vm.geofence_editing() ?
+                  (vm.geofence_field() == 1 || vm.geofence_field() == 2 ?
+                       "Type  S Sign  Del Clear  Enter Done" :
+                       "Type  Del Clear  Enter Done  Esc Cancel") :
                   details ? "F/X Field  Enter Edit/Save  M Here  Esc List" :
                             "F/X Slot  Enter Edit  M Mark  Del Remove");
 }
