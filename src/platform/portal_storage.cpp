@@ -386,7 +386,7 @@ public:
 
     bool parse(CredentialCaptureEntry& entry) {
         if (!consume('{')) return false;
-        bool timestamp = false, client = false, fields = false;
+        bool timestamp = false, client = false, html = false, fields = false;
         skip_space();
         if (peek('}')) return false;
         while (true) {
@@ -398,6 +398,9 @@ public:
             } else if (key == "client") {
                 if (client || !string(entry.client, 64)) return false;
                 client = true;
+            } else if (key == "html") {
+                if (html || !string(entry.html_name, 255)) return false;
+                html = true;
             } else if (key == "fields") {
                 if (fields || !field_object(entry.fields)) return false;
                 fields = true;

@@ -448,7 +448,8 @@ int main(int argc, char** argv) {
     const std::string capture_name = "evil-portal-20261201T235800Z-123.jsonl";
     const std::string capture_payload =
         "{\"timestamp\":\"2026-12-01T23:58:01+00:00\",\"client\":\"10.77.1.2\","
-        "\"fields\":{\"user\":[\"alice\"],\"password\":[\"pa\\nss\",\"\\u2603\"]}}\n";
+        "\"html\":\"login.html\",\"fields\":{\"user\":[\"alice\"],"
+        "\"password\":[\"pa\\nss\",\"\\u2603\"]}}\n";
     put(credential_captures / capture_name, capture_payload);
     put(credential_captures / "evil-portal-.jsonl", capture_payload);
     put(credential_captures / "evil-portal-wrong.JSONL", capture_payload);
@@ -484,6 +485,7 @@ int main(int argc, char** argv) {
     assert(capture_entries.ok && !capture_entries.truncated && capture_entries.entries.size() == 1);
     assert(capture_entries.entries[0].timestamp == "2026-12-01T23:58:01+00:00");
     assert(capture_entries.entries[0].client == "10.77.1.2");
+    assert(capture_entries.entries[0].html_name == "login.html");
     assert(capture_entries.entries[0].fields.size() == 3);
     assert(capture_entries.entries[0].fields[0].name == "user" &&
            capture_entries.entries[0].fields[0].value == "alice");

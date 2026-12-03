@@ -37,19 +37,6 @@ namespace {
 constexpr const char* brightness_path = "/sys/class/backlight/backlight/brightness";
 constexpr std::size_t kPortalDetailPageBytes = 88;
 
-const platform::portal::CredentialCaptureField* credential_field_at(
-    const std::vector<platform::portal::CredentialCaptureEntry>& entries,
-    std::size_t index, const platform::portal::CredentialCaptureEntry** owner = nullptr) {
-    for (const auto& entry : entries) {
-        if (index < entry.fields.size()) {
-            if (owner) *owner = &entry;
-            return &entry.fields[index];
-        }
-        index -= entry.fields.size();
-    }
-    if (owner) *owner = nullptr;
-    return nullptr;
-}
 int backlight_value(const char* path) {
     int n = -1;
     std::ifstream(path) >> n;
@@ -2082,8 +2069,8 @@ void BaseViewModel::evil_portal_move(int direction) {
     }
     if (evil_portal_view_ == EvilPortalView::LiveDetail) {
         if (evil_portal_cursor_ >= evil_portal_events_.size()) return;
-        const auto safe = screen_secret_bytes(evil_portal_events_[evil_portal_cursor_].value);
-        const auto pages = std::max<std::size_t>(1, (safe.size() + kPortalDetailPageBytes - 1) /
+        const auto detail = evil_portal_submission_detail();
+        const auto pages = std::max<std::size_t>(1, (detail.size() + kPortalDetailPageBytes - 1) /
                                                     kPortalDetailPageBytes);
         evil_portal_detail_page_ = direction < 0 ?
             (evil_portal_detail_page_ + pages - 1) % pages : (evil_portal_detail_page_ + 1) % pages;
@@ -2268,6 +2255,26 @@ void BaseViewModel::evil_portal_back() {
     evil_portal_generation_.set(evil_portal_generation_.value() + 1);
 }
 
+std::string BaseViewModel::evil_portal_submission_detail() const {
+    if (evil_portal_cursor_ >= evil_portal_events_.size()) return {};
+    const auto& event = evil_portal_events_[evil_portal_cursor_];
+    std::string text = "HTML " + screen_field(event.html_name) + "\nClient " +
+        screen_identifier(event.client);
+    for (const auto& field : event.fields)
+        text += "\n" + screen_field(field.name) + " = " + screen_field(field.value);
+    return text;
+}
+
+std::string BaseViewModel::portal_credentials_submission_detail() const {
+    if (portal_credentials_cursor_ >= portal_credential_entries_.size()) return {};
+    const auto& entry = portal_credential_entries_[portal_credentials_cursor_];
+    std::string text = "HTML " + screen_field(entry.html_name) + "\nClient " +
+        screen_identifier(entry.client) + "\nTime " + screen_field(entry.timestamp);
+    for (const auto& field : entry.fields)
+        text += "\n" + screen_field(field.name) + " = " + screen_field(field.value);
+    return text;
+}
+
 void BaseViewModel::show_portal_credentials_page() {
     stop_evil_portal_and_restore_monitor();
     portal_credentials_view_ = PortalCredentialView::Files;
@@ -2291,10 +2298,9 @@ void BaseViewModel::refresh_portal_credentials() {
 void BaseViewModel::portal_credentials_move(int direction) {
     if (portal_credentials_busy() || direction == 0) return;
     if (portal_credentials_view_ == PortalCredentialView::Detail) {
-        const auto* field = credential_field_at(portal_credential_entries_, portal_credentials_cursor_);
-        if (!field) return;
-        const auto safe = screen_secret_bytes(field->value);
-        const auto pages = std::max<std::size_t>(1, (safe.size() + kPortalDetailPageBytes - 1) /
+        if (portal_credentials_cursor_ >= portal_credential_entries_.size()) return;
+        const auto detail = portal_credentials_submission_detail();
+        const auto pages = std::max<std::size_t>(1, (detail.size() + kPortalDetailPageBytes - 1) /
                                                     kPortalDetailPageBytes);
         portal_credentials_detail_page_ = direction < 0 ?
             (portal_credentials_detail_page_ + pages - 1) % pages :
@@ -2302,10 +2308,8 @@ void BaseViewModel::portal_credentials_move(int direction) {
         portal_credentials_generation_.set(portal_credentials_generation_.value() + 1);
         return;
     }
-    std::size_t entry_fields{};
-    for (const auto& entry : portal_credential_entries_) entry_fields += entry.fields.size();
     const std::size_t count = portal_credentials_view_ == PortalCredentialView::Files ? portal_credential_files_.size() :
-        portal_credentials_view_ == PortalCredentialView::Entries ? entry_fields : portal_credential_mounts_.size();
+        portal_credentials_view_ == PortalCredentialView::Entries ? portal_credential_entries_.size() : portal_credential_mounts_.size();
     if (!count) return;
     portal_credentials_cursor_ = direction < 0 ? (portal_credentials_cursor_ + count - 1) % count :
                                                   (portal_credentials_cursor_ + 1) % count;
@@ -2328,7 +2332,7 @@ void BaseViewModel::portal_credentials_activate() {
             portal_credentials_message_ = "Could not start credential capture reader";
         }
     } else if (portal_credentials_view_ == PortalCredentialView::Entries) {
-        if (!credential_field_at(portal_credential_entries_, portal_credentials_cursor_)) return;
+        if (portal_credentials_cursor_ >= portal_credential_entries_.size()) return;
         portal_credentials_detail_page_ = 0;
         portal_credentials_view_ = PortalCredentialView::Detail;
     } else if (portal_credentials_view_ == PortalCredentialView::Detail) {
@@ -4336,7 +4340,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         if (self->evil_portal_session_.active()) {
             const auto events = self->evil_portal_session_.poll();
             for (const auto& event : events) {
-                if (event.kind == platform::evil_portal::EventKind::CapturedField) {
+                if (event.kind == platform::evil_portal::EventKind::CapturedSubmission) {
                     const bool follow = self->evil_portal_live_follow_ || self->evil_portal_events_.empty();
                     self->evil_portal_events_.push_back(event);
                     ++self->evil_portal_capture_count_;

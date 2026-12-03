@@ -164,9 +164,10 @@ try:
 
     captured_output = io.StringIO()
     live_events = []
-    real_emit = module.emit_event
-    module.emit_event = lambda sequence, field, value: live_events.append((sequence, field, value))
-    capture = module.PortalCapture(html, captured_output)
+    real_emit = module.emit_submission
+    module.emit_submission = lambda sequence, html_name, client, fields: live_events.append(
+        (sequence, html_name, client, fields))
+    capture = module.PortalCapture(html, captured_output, html_name="login.html")
     server = module.BoundedHTTPServer(("127.0.0.1", 0), capture)
     worker = threading.Thread(target=server.serve_forever)
     worker.start()
@@ -230,20 +231,18 @@ try:
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
-        module.emit_event = real_emit
+        module.emit_submission = real_emit
     records = [json.loads(line) for line in captured_output.getvalue().splitlines()]
     assert len(records) == 2 and records[0]["client"] == "127.0.0.1"
+    assert records[0]["html"] == "login.html" and records[1]["html"] == "login.html"
     assert records[0]["fields"] == {"user": ["alice", "second"], "password": ["hunter2"]}
     assert records[1]["fields"] == {"email": ["bob@example.com"], "password": ["builder"]}
     assert live_events == [
-        (1, "user", "alice"),
-        (2, "user", "second"),
-        (3, "password", "hunter2"),
-        (4, "email", "bob@example.com"),
-        (5, "password", "builder"),
+        (1, "login.html", "127.0.0.1", {"user": ["alice", "second"], "password": ["hunter2"]}),
+        (2, "login.html", "127.0.0.1", {"email": ["bob@example.com"], "password": ["builder"]}),
     ]
     assert capture.capture("127.0.0.1", {"email": ["bob@example.com"], "password": ["builder"]})
-    assert len(captured_output.getvalue().splitlines()) == 2 and len(live_events) == 5
+    assert len(captured_output.getvalue().splitlines()) == 2 and len(live_events) == 2
 
     rejected_capture = module.PortalCapture(html, submit=lambda _client, _fields: False)
     rejected_server = module.BoundedHTTPServer(("127.0.0.1", 0), rejected_capture)
@@ -265,14 +264,17 @@ try:
     full_value = "v" * 5000
     full_output = io.StringIO()
     full_events = []
-    module.emit_event = lambda sequence, field, value: full_events.append((sequence, field, value))
-    module.PortalCapture(html, full_output).capture("127.0.0.1", {full_name: [full_value]})
+    module.emit_submission = lambda sequence, html_name, client, fields: full_events.append(
+        (sequence, html_name, client, fields))
+    module.PortalCapture(html, full_output, html_name="bounded.html").capture(
+        "127.0.0.1", {full_name: [full_value]})
     full_record = json.loads(full_output.getvalue())
     bounded_name = "n" * module.MAX_EVENT_NAME_BYTES
     bounded_value = "v" * module.MAX_EVENT_VALUE_BYTES
     assert full_record["fields"] == {bounded_name: [bounded_value]}
-    assert full_events == [(1, bounded_name, bounded_value)]
-    module.emit_event = real_emit
+    assert full_record["html"] == "bounded.html"
+    assert full_events == [(1, "bounded.html", "127.0.0.1", {bounded_name: [bounded_value]})]
+    module.emit_submission = real_emit
 
     poisoned_output = io.StringIO()
     assert not module.PortalCapture(html, poisoned_output).capture(
@@ -300,13 +302,13 @@ try:
     real_write = module.os.write
     module.os.write = lambda fd, data: protocol_writes.append((fd, data)) or len(data)
     try:
-        module.emit_event(9, "é" * 100, "ø" * 3000)
+        module.emit_submission(9, "portal.html", "10.77.1.2", {"é" * 100: ["ø" * 3000]})
     finally:
         module.os.write = real_write
     protocol = protocol_writes[0][1].rstrip(b"\n").split(b"\t")
-    assert protocol[:2] == [b"EVENT", b"9"] and len(protocol) == 4
-    assert len(bytes.fromhex(protocol[2].decode())) <= module.MAX_EVENT_NAME_BYTES
-    assert len(bytes.fromhex(protocol[3].decode())) <= module.MAX_EVENT_VALUE_BYTES
+    assert protocol[:4] == [b"EVENT", b"9", b"0", b"1"] and len(protocol) == 8
+    assert len(bytes.fromhex(protocol[6].decode())) <= module.MAX_EVENT_NAME_BYTES
+    assert len(bytes.fromhex(protocol[7].decode())) <= module.MAX_EVENT_VALUE_BYTES
 
     class FakeProcess:
         def __init__(self):
@@ -394,8 +396,8 @@ try:
     real_if_nametoindex = module.socket.if_nametoindex
     module.socket.if_nametoindex = lambda name: 17 if name == "wlan9" else 0
     worker_events = []
-    module.emit_event = lambda sequence, field, value: worker_events.append(
-        (sequence, field, value))
+    module.emit_submission = lambda sequence, html_name, client, fields: worker_events.append(
+        (sequence, html_name, client, fields))
     try:
         runtime.start()
         assert runtime.healthy()
@@ -419,8 +421,9 @@ try:
                 break
             threading.Event().wait(0.01)
         worker_record = json.loads(runtime_output.getvalue())
+        assert worker_record["html"] == "login.html"
         assert worker_record["fields"] == {"worker": ["yes"]}
-        assert worker_events == [(1, "worker", "yes")]
+        assert worker_events == [(1, "login.html", "127.0.0.1", {"worker": ["yes"]})]
         assert len(fake_runner.process_args) == 2
         flattened_args = " ".join(value for args in fake_runner.process_args for value in args)
         assert "secretpass" not in flattened_args and "Lab Portal" not in flattened_args
@@ -432,7 +435,7 @@ try:
     finally:
         module.socket.if_nametoindex = real_if_nametoindex
         runtime.stop()
-        module.emit_event = real_emit
+        module.emit_submission = real_emit
     assert any(command[:6] == (module.NMCLI, "dev", "set", "wlan9", "managed", "yes")
                for command in fake_runner.commands)
     assert any(command[:6] == (module.NMCLI, "dev", "set", "wlan9", "autoconnect", "yes")

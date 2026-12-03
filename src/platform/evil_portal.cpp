@@ -296,6 +296,8 @@ bool Session::start(const Config& config, std::string& error) {
     child_ = pid;
     input_.clear();
     capture_count_ = 0;
+    pending_submission_ = {EventKind::CapturedSubmission};
+    pending_expected_ = 0;
     state_ = State::Starting;
     status_ = "Starting portal";
     error.clear();
@@ -320,14 +322,31 @@ void Session::consume_line(const std::string& line, std::vector<Event>& events) 
         events.push_back({EventKind::Status, 0, fields[1], status_});
         return;
     }
-    if (fields.size() == 4 && fields[0] == "EVENT") {
-        std::string name, value;
-        std::uint64_t sequence{};
-        if (!parse_sequence(fields[1], sequence) || sequence <= capture_count_ ||
-            !hex_decode(fields[2], kMaxCapturedFieldNameBytes, name) ||
-            !hex_decode(fields[3], kMaxCapturedFieldValueBytes, value) || name.empty()) return;
-        capture_count_ = sequence;
-        events.push_back({EventKind::CapturedField, sequence, std::move(name), std::move(value)});
+    if (fields.size() == 8 && fields[0] == "EVENT") {
+        std::string html_name, client, name, value;
+        std::uint64_t sequence{}, index_plus_one{}, total{};
+        if (!parse_sequence(fields[1], sequence) || !parse_sequence(fields[2] == "0" ? "1" : fields[2], index_plus_one) ||
+            !parse_sequence(fields[3], total) || total > 64 ||
+            !hex_decode(fields[4], 255, html_name) || !hex_decode(fields[5], 64, client) ||
+            !hex_decode(fields[6], kMaxCapturedFieldNameBytes, name) ||
+            !hex_decode(fields[7], kMaxCapturedFieldValueBytes, value) || name.empty() || client.empty()) return;
+        const std::uint64_t index = fields[2] == "0" ? 0 : index_plus_one;
+        if (index >= total) return;
+        if (index == 0) {
+            if (sequence <= capture_count_) return;
+            pending_submission_ = {EventKind::CapturedSubmission, sequence, {}, {},
+                                   std::move(html_name), std::move(client), {}};
+            pending_expected_ = static_cast<std::size_t>(total);
+        } else if (pending_submission_.sequence != sequence || pending_expected_ != total ||
+                   pending_submission_.fields.size() != index ||
+                   pending_submission_.html_name != html_name || pending_submission_.client != client) return;
+        pending_submission_.fields.push_back({std::move(name), std::move(value)});
+        if (pending_submission_.fields.size() == pending_expected_) {
+            capture_count_ = sequence;
+            events.push_back(std::move(pending_submission_));
+            pending_submission_ = {EventKind::CapturedSubmission};
+            pending_expected_ = 0;
+        }
         return;
     }
     if (line == "STOPPED") {
@@ -437,6 +456,8 @@ void Session::stop() {
     child_ = -1;
     close_channel();
     input_.clear();
+    pending_submission_ = {EventKind::CapturedSubmission};
+    pending_expected_ = 0;
 }
 
 } // namespace platform::evil_portal

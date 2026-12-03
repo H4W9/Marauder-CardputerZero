@@ -236,6 +236,7 @@ public:
     const auto& evil_portal_events() const { return evil_portal_events_; }
     std::size_t evil_portal_capture_count() const { return evil_portal_capture_count_; }
     std::size_t evil_portal_detail_page() const { return evil_portal_detail_page_; }
+    std::string evil_portal_submission_detail() const;
     const std::string& evil_portal_message() const { return evil_portal_message_; }
     bool evil_portal_active() const { return evil_portal_session_.active(); }
     lv_subject_t* evil_portal_subject() { return evil_portal_generation_.native(); }
@@ -255,6 +256,7 @@ public:
     const auto& portal_credential_mounts() const { return portal_credential_mounts_; }
     std::size_t portal_credentials_cursor() const { return portal_credentials_cursor_; }
     std::size_t portal_credentials_detail_page() const { return portal_credentials_detail_page_; }
+    std::string portal_credentials_submission_detail() const;
     bool portal_credentials_busy() const {
         return portal_credentials_read_job_.valid() || portal_credentials_export_job_.valid();
     }

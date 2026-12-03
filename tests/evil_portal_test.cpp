@@ -92,9 +92,9 @@ int main() {
                   "IFS= read -r request || exit 91\n"
                   "case \"$request\" in START*) ;; *) exit 92 ;; esac\n"
                   "printf 'STATUS\\tRUNNING\\t52756e6e696e67\\n'\n"
-                  "printf 'EVENT\\t-1\\t626164\\t706f69736f6e\\n'\n"
-                  "printf 'EVENT\\t18446744073709551616\\t626164\\t706f69736f6e\\n'\n"
-                  "printf 'EVENT\\t1\\t757365726e616d65\\t616c696365\\n'\n"
+                  "printf 'EVENT\\t-1\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t626164\\t706f69736f6e\\n'\n"
+                  "printf 'EVENT\\t18446744073709551616\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t626164\\t706f69736f6e\\n'\n"
+                  "printf 'EVENT\\t1\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t757365726e616d65\\t616c696365\\n'\n"
                   "IFS= read -r command || exit 93\n"
                   "[ \"$command\" = STOP ] || exit 94\n"
                   "printf 'STOPPED\\n'\n";
@@ -107,8 +107,10 @@ int main() {
         for (const auto& event : session.poll()) {
             if (event.kind == EventKind::Status && event.name == "RUNNING" &&
                 event.value == "Running") running = true;
-            if (event.kind == EventKind::CapturedField) {
-                assert(event.sequence == 1 && event.name == "username" && event.value == "alice");
+            if (event.kind == EventKind::CapturedSubmission) {
+                assert(event.sequence == 1 && event.html_name == "login.html" &&
+                       event.client == "10.77.1.2" && event.fields.size() == 1 &&
+                       event.fields[0].name == "username" && event.fields[0].value == "alice");
                 captured = true;
             }
         }

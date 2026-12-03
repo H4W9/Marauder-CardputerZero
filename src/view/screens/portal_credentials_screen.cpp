@@ -35,41 +35,32 @@ void PortalCredentialsScreen::build_content(lv_obj_t* content) {
 void PortalCredentialsScreen::render() {
     auto& vm = view_model(); using V = viewmodel::BaseViewModel::PortalCredentialView;
     const auto mode = vm.portal_credentials_view(); const auto colors = view::palette(vm.is_dark_mode());
-    struct Flat {
-        const platform::portal::CredentialCaptureField* field;
-        const platform::portal::CredentialCaptureEntry* entry;
-    };
-    std::vector<Flat> flat;
-    if (mode == V::Entries || mode == V::Detail) for (const auto& entry : vm.portal_credential_entries())
-        for (const auto& field : entry.fields) flat.push_back({&field, &entry});
     const std::size_t total = mode == V::Files ? vm.portal_credential_files().size() :
-        mode == V::Entries ? flat.size() : mode == V::Devices ? vm.portal_credential_mounts().size() : 0;
+        mode == V::Entries ? vm.portal_credential_entries().size() : mode == V::Devices ? vm.portal_credential_mounts().size() : 0;
     const auto cursor = vm.portal_credentials_cursor();
     const bool busy = vm.portal_credentials_busy();
     lv_label_set_text(title_, mode == V::Files ? "Portal credentials" : mode == V::Entries ? "Captured submissions" :
         mode == V::Detail ? "Credential detail" : "Export to USB");
     std::string count_text;
-    if (mode == V::Detail && cursor < flat.size()) {
-        const auto safe = vm.screen_secret_bytes(flat[cursor].field->value);
-        const auto pages = std::max<std::size_t>(1, (safe.size() + 87) / 88);
+    if (mode == V::Detail && cursor < vm.portal_credential_entries().size()) {
+        const auto detail_text = vm.portal_credentials_submission_detail();
+        const auto pages = std::max<std::size_t>(1, (detail_text.size() + 87) / 88);
         count_text = std::to_string(vm.portal_credentials_detail_page() + 1) + "/" + std::to_string(pages);
-    } else count_text = std::to_string(total) + (mode == V::Entries ? " fields" : " items");
+    } else count_text = std::to_string(total) + (mode == V::Entries ? " submissions" : " items");
     lv_label_set_text(count_, count_text.c_str());
     lv_obj_set_style_text_color(count_, mode == V::Entries || mode == V::Detail ? colors.success : colors.info, 0);
     const bool empty = mode != V::Detail && total == 0;
-    const bool detail = mode == V::Detail && cursor < flat.size();
+    const bool detail = mode == V::Detail && cursor < vm.portal_credential_entries().size();
     const bool show_message = busy || detail || empty || !vm.portal_credentials_message().empty();
     if (show_message) lv_obj_remove_flag(message_, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
     std::string message;
     if (detail) {
-        const auto safe = vm.screen_secret_bytes(flat[cursor].field->value);
-        const auto offset = std::min(vm.portal_credentials_detail_page() * std::size_t{88}, safe.size());
-        message = vm.screen_field(flat[cursor].field->name) + "\nClient " +
-            vm.screen_identifier(flat[cursor].entry->client) + "\nTime " +
-            vm.screen_field(flat[cursor].entry->timestamp) + "\nValue: " + safe.substr(offset, 88);
+        const auto detail_text = vm.portal_credentials_submission_detail();
+        const auto offset = std::min(vm.portal_credentials_detail_page() * std::size_t{88}, detail_text.size());
+        message = detail_text.substr(offset, 88);
     } else if (!vm.portal_credentials_message().empty()) message = vm.portal_credentials_message();
     else message = mode == V::Files ? "No Evil Portal credential captures saved." :
-        mode == V::Entries ? "No fields captured." : "No mounted USB storage found.";
+        mode == V::Entries ? "No submissions captured." : "No mounted USB storage found.";
     lv_label_set_text(message_, message.c_str());
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
     if (cursor < first_) first_ = cursor;
@@ -84,13 +75,20 @@ void PortalCredentialsScreen::render() {
         lv_obj_set_style_border_color(row.box, focus ? colors.warning : colors.border, 0);
         std::string name, meta;
         if (mode == V::Files) { const auto& file = vm.portal_credential_files()[index]; name = vm.screen_capture_name(file.name); meta = std::to_string(file.bytes) + " B"; }
-        else if (mode == V::Entries) { name = vm.screen_field(flat[index].field->name) + " = " + vm.screen_secret_bytes(flat[index].field->value); meta = vm.screen_identifier(flat[index].entry->client); }
+        else if (mode == V::Entries) {
+            const auto& entry = vm.portal_credential_entries()[index];
+            for (const auto& field : entry.fields) {
+                if (!name.empty()) name += " | ";
+                name += vm.screen_field(field.name) + "=" + vm.screen_field(field.value);
+            }
+            meta = vm.screen_field(entry.html_name);
+        }
         else { const auto& mount = vm.portal_credential_mounts()[index]; name = mount.label.empty() ? "USB storage" : vm.screen_field(mount.label); meta = mount.read_only ? "READ ONLY" : "WRITE"; }
         lv_label_set_text(row.name, name.c_str()); lv_label_set_text(row.meta, meta.c_str());
         lv_obj_set_style_text_color(row.name, colors.text, 0); lv_obj_set_style_text_color(row.meta, colors.text_disabled, 0);
     }
     set_key_guide(busy ? "Esc Cancel" : mode == V::Files ? "F/X Browse  Enter View  E Export  DEL Delete" :
-        mode == V::Entries ? "F/X Fields  Enter Detail  Esc Files" :
+        mode == V::Entries ? "F/X Submissions  Enter Detail  Esc Files" :
         mode == V::Detail ? "F/X Value pages  Enter/Esc Back" : "F/X Drives  Enter Export  Esc Files");
 }
 } // namespace screen

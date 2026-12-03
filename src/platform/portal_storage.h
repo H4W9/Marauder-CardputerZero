@@ -70,6 +70,7 @@ struct CredentialCaptureField {
 struct CredentialCaptureEntry {
     std::string timestamp;
     std::string client;
+    std::string html_name;
     std::vector<CredentialCaptureField> fields;
 };
 

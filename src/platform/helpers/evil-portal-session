@@ -132,15 +132,21 @@ def _bounded_utf8(value, maximum):
         "utf-8", "ignore").encode("utf-8")
 
 
-def emit_event(sequence, field, value):
-    safe_field = _bounded_utf8(field, MAX_EVENT_NAME_BYTES)
-    safe_value = _bounded_utf8(value, MAX_EVENT_VALUE_BYTES)
-    try:
-        os.write(1, b"EVENT\t" + str(sequence).encode("ascii") + b"\t" +
-                 safe_field.hex().encode("ascii") + b"\t" +
-                 safe_value.hex().encode("ascii") + b"\n")
-    except OSError:
-        pass
+def emit_submission(sequence, html_name, client, fields):
+    flattened = [(name, value) for name, values in fields.items() for value in values]
+    safe_html = _bounded_utf8(html_name, 255)
+    safe_client = _bounded_utf8(client, 64)
+    total = len(flattened)
+    for index, (field, value) in enumerate(flattened):
+        safe_field = _bounded_utf8(field, MAX_EVENT_NAME_BYTES)
+        safe_value = _bounded_utf8(value, MAX_EVENT_VALUE_BYTES)
+        try:
+            os.write(1, b"EVENT\t" + str(sequence).encode("ascii") + b"\t" +
+                     str(index).encode("ascii") + b"\t" + str(total).encode("ascii") + b"\t" +
+                     safe_html.hex().encode("ascii") + b"\t" + safe_client.hex().encode("ascii") + b"\t" +
+                     safe_field.hex().encode("ascii") + b"\t" + safe_value.hex().encode("ascii") + b"\n")
+        except OSError:
+            return
 
 
 def caller_identity(environ=os.environ, getpwuid=pwd.getpwuid):
@@ -408,8 +414,9 @@ def capture_message(client, fields):
 
 
 class PortalCapture:
-    def __init__(self, html, output=None, submit=None):
+    def __init__(self, html, output=None, submit=None, html_name=""):
         self.html = html
+        self.html_name = _bounded_text(html_name, 255)
         self.output = output
         self.submit = submit
         self.lock = threading.Lock()
@@ -439,6 +446,7 @@ class PortalCapture:
             record = {
                 "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "client": client,
+                "html": self.html_name,
                 "fields": fields,
             }
             encoded = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -451,10 +459,8 @@ class PortalCapture:
             self.output.flush()
             self.bytes_written += data_size
             self.recent[fingerprint] = now
-            for name, values in fields.items():
-                for value in values:
-                    self.sequence += 1
-                    emit_event(self.sequence, name, value)
+            self.sequence += 1
+            emit_submission(self.sequence, self.html_name, client, fields)
         return True
 
 
@@ -771,7 +777,7 @@ class Runtime:
         self.http_pid = -1
         self.capture_fd = -1
         self.capture_buffer = bytearray()
-        self.capture = PortalCapture(html, credentials)
+        self.capture = PortalCapture(html, credentials, html_name=Path(config.html_path).name)
         self.capture_failed = False
         self.runtime_dir = None
         self.original_managed = False

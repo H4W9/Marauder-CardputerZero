@@ -30,13 +30,21 @@ struct Paths {
 
 enum class State { Stopped, Starting, Running, Error };
 
-enum class EventKind { Status, CapturedField };
+enum class EventKind { Status, CapturedSubmission };
+
+struct CapturedField {
+    std::string name;
+    std::string value;
+};
 
 struct Event {
     EventKind kind{EventKind::Status};
     std::uint64_t sequence{};
-    std::string name;  // Status state or captured field name.
-    std::string value; // Status message or captured field value.
+    std::string name;  // Status state.
+    std::string value; // Status message.
+    std::string html_name;
+    std::string client;
+    std::vector<CapturedField> fields;
 };
 
 bool supported_channel(int channel);
@@ -71,6 +79,8 @@ private:
     std::string status_;
     std::string input_;
     std::uint64_t capture_count_{};
+    Event pending_submission_{EventKind::CapturedSubmission};
+    std::size_t pending_expected_{};
 };
 
 } // namespace platform::evil_portal

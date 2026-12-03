@@ -42,7 +42,7 @@ void EvilPortalScreen::render() {
     const char* title = mode == V::Source ? "Evil Portal target" : mode == V::Ssid ? "Portal SSID" :
         mode == V::Security ? "Portal security" : mode == V::Channel ? "Portal channel" :
         mode == V::Html ? "Portal HTML" : mode == V::Review ? "Review Evil Portal" :
-        mode == V::LiveDetail ? "Captured credential" : "Evil Portal live";
+        mode == V::LiveDetail ? "Captured submission" : "Evil Portal live";
     lv_label_set_text(title_, title);
     std::size_t total = mode == V::Source ? vm.evil_portal_networks().size() + 1 : mode == V::Security ? 2 :
         mode == V::Channel ? vm.evil_portal_channels().size() : mode == V::Html ? vm.evil_portal_html().size() :
@@ -51,8 +51,8 @@ void EvilPortalScreen::render() {
     std::string count_text;
     if (mode == V::Live) count_text = std::to_string(vm.evil_portal_capture_count()) + " total";
     else if (mode == V::LiveDetail && cursor < vm.evil_portal_events().size()) {
-        const auto safe = vm.screen_secret_bytes(vm.evil_portal_events()[cursor].value);
-        const auto pages = std::max<std::size_t>(1, (safe.size() + 87) / 88);
+        const auto detail = vm.evil_portal_submission_detail();
+        const auto pages = std::max<std::size_t>(1, (detail.size() + 87) / 88);
         count_text = std::to_string(vm.evil_portal_detail_page() + 1) + "/" + std::to_string(pages);
     } else if (total) count_text = std::to_string(cursor + 1) + "/" + std::to_string(total);
     lv_label_set_text(count_, count_text.c_str());
@@ -72,11 +72,9 @@ void EvilPortalScreen::render() {
             "\n" + vm.evil_portal_message();
         lv_label_set_text(message_, text.c_str());
     } else if (mode == V::LiveDetail && cursor < vm.evil_portal_events().size()) {
-        const auto& event = vm.evil_portal_events()[cursor];
-        const auto safe = vm.screen_secret_bytes(event.value);
-        const auto offset = std::min(vm.evil_portal_detail_page() * std::size_t{88}, safe.size());
-        const auto text = vm.screen_field(event.name) + "\nValue: " + safe.substr(offset, 88);
-        lv_label_set_text(message_, text.c_str());
+        const auto detail = vm.evil_portal_submission_detail();
+        const auto offset = std::min(vm.evil_portal_detail_page() * std::size_t{88}, detail.size());
+        lv_label_set_text(message_, detail.substr(offset, 88).c_str());
     } else if ((mode == V::Html && total == 0) || mode == V::Live)
         lv_label_set_text(message_, vm.evil_portal_message().c_str());
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
@@ -100,7 +98,12 @@ void EvilPortalScreen::render() {
         else if (mode == V::Channel) { name = "Channel " + std::to_string(vm.evil_portal_channels()[index]); meta = "SELECT"; }
         else if (mode == V::Html) { name = vm.screen_capture_name(vm.evil_portal_html()[index].name); meta = "HTML"; }
         else if (mode == V::Live) {
-            const auto& event = vm.evil_portal_events()[index]; name = vm.screen_field(event.name); meta = vm.screen_secret_bytes(event.value);
+            const auto& event = vm.evil_portal_events()[index];
+            for (const auto& field : event.fields) {
+                if (!name.empty()) name += " | ";
+                name += vm.screen_field(field.name) + "=" + vm.screen_field(field.value);
+            }
+            meta = std::to_string(event.sequence);
         }
         lv_label_set_text(row.name, name.c_str()); lv_label_set_text(row.meta, meta.c_str());
         lv_obj_set_style_text_color(row.name, colors.text, 0);
