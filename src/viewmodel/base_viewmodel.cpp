@@ -2025,6 +2025,7 @@ void BaseViewModel::show_evil_portal_page(std::size_t target) {
     if (evil_portal_channels_.empty()) evil_portal_channels_ = {1, 6, 11};
     evil_portal_events_.clear();
     evil_portal_capture_count_ = 0;
+    evil_portal_connected_clients_ = 0;
     evil_portal_detail_page_ = 0;
     evil_portal_live_follow_ = true;
     evil_portal_password_.clear();
@@ -2194,6 +2195,7 @@ void BaseViewModel::evil_portal_activate() {
             if (evil_portal_session_.start(config, error)) {
                 evil_portal_view_ = EvilPortalView::Live;
                 evil_portal_events_.clear(); evil_portal_capture_count_ = 0;
+                evil_portal_connected_clients_ = 0;
                 evil_portal_cursor_ = 0; evil_portal_detail_page_ = 0;
                 evil_portal_live_follow_ = true; evil_portal_message_ = "Starting portal";
             } else {
@@ -4352,6 +4354,8 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                         self->evil_portal_cursor_ = self->evil_portal_events_.size() - 1;
                         self->evil_portal_live_follow_ = true;
                     }
+                } else if (event.kind == platform::evil_portal::EventKind::ClientCount) {
+                    self->evil_portal_connected_clients_ = event.connected_clients;
                 } else self->evil_portal_message_ = event.value;
             }
             if (!events.empty())

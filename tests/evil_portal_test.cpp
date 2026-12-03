@@ -92,6 +92,8 @@ int main() {
                   "IFS= read -r request || exit 91\n"
                   "case \"$request\" in START*) ;; *) exit 92 ;; esac\n"
                   "printf 'STATUS\\tRUNNING\\t52756e6e696e67\\n'\n"
+                  "printf 'CLIENTS\\t257\\n'\n"
+                  "printf 'CLIENTS\\t2\\n'\n"
                   "printf 'EVENT\\t-1\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t626164\\t706f69736f6e\\n'\n"
                   "printf 'EVENT\\t18446744073709551616\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t626164\\t706f69736f6e\\n'\n"
                   "printf 'EVENT\\t1\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t757365726e616d65\\t616c696365\\n'\n"
@@ -102,7 +104,7 @@ int main() {
     chmod(helper.c_str(), 0700);
     Session session({{}, helper, false});
     assert(session.start(config, error));
-    bool running = false, captured = false;
+    bool running = false, captured = false, clients = false;
     for (unsigned attempt = 0; attempt < 100 && !captured; ++attempt) {
         for (const auto& event : session.poll()) {
             if (event.kind == EventKind::Status && event.name == "RUNNING" &&
@@ -113,13 +115,18 @@ int main() {
                        event.fields[0].name == "username" && event.fields[0].value == "alice");
                 captured = true;
             }
+            if (event.kind == EventKind::ClientCount) {
+                assert(event.connected_clients == 2);
+                clients = true;
+            }
         }
         if (!captured) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    assert(running && captured);
-    assert(session.state() == State::Running && session.capture_count() == 1);
+    assert(running && captured && clients);
+    assert(session.state() == State::Running && session.capture_count() == 1 &&
+           session.connected_clients() == 2);
     session.stop();
-    assert(!session.active() && session.state() == State::Stopped);
+    assert(!session.active() && session.state() == State::Stopped && session.connected_clients() == 0);
 
     fs::remove_all(scratch);
     return 0;

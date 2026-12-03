@@ -12,9 +12,11 @@ EvilPortalScreen::EvilPortalScreen(viewmodel::BaseViewModel& model, app::AssetMa
 void EvilPortalScreen::build_content(lv_obj_t* content) {
     auto* small = assets().load_standard_font(10);
     auto* regular = assets().load_standard_font(11);
-    title_ = lv_label_create(content); lv_obj_set_pos(title_, 8, 2); lv_obj_set_width(title_, 220);
+    title_ = lv_label_create(content); lv_obj_set_pos(title_, 8, 2); lv_obj_set_width(title_, 190);
     lv_obj_set_style_text_font(title_, regular ? regular : LV_FONT_DEFAULT, 0);
-    count_ = lv_label_create(content); lv_obj_align(count_, LV_ALIGN_TOP_RIGHT, -8, 3);
+    count_ = lv_label_create(content); lv_obj_set_width(count_, 116);
+    lv_obj_align(count_, LV_ALIGN_TOP_RIGHT, -8, 3);
+    lv_obj_set_style_text_align(count_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_font(count_, small ? small : LV_FONT_DEFAULT, 0);
     message_ = lv_label_create(content); lv_obj_set_pos(message_, 9, 24); lv_obj_set_width(message_, 302);
     lv_label_set_long_mode(message_, LV_LABEL_LONG_WRAP);
@@ -49,7 +51,8 @@ void EvilPortalScreen::render() {
         mode == V::Live ? vm.evil_portal_events().size() : 0;
     const auto cursor = vm.evil_portal_cursor();
     std::string count_text;
-    if (mode == V::Live) count_text = std::to_string(vm.evil_portal_capture_count()) + " total";
+    if (mode == V::Live) count_text = std::to_string(vm.evil_portal_capture_count()) + " cred | " +
+        std::to_string(vm.evil_portal_connected_clients()) + " dev";
     else if (mode == V::LiveDetail && cursor < vm.evil_portal_events().size()) {
         const auto detail = vm.evil_portal_submission_detail();
         const auto pages = std::max<std::size_t>(1, (detail.size() + 87) / 88);

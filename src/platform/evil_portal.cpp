@@ -68,6 +68,16 @@ bool parse_sequence(const std::string& value, std::uint64_t& result) {
     return result != 0;
 }
 
+bool parse_client_count(const std::string& value, std::size_t& result) {
+    if (value.empty() || value.size() > 3) return false;
+    result = 0;
+    for (const unsigned char c : value) {
+        if (c < '0' || c > '9') return false;
+        result = result * 10U + static_cast<std::size_t>(c - '0');
+    }
+    return result <= 256;
+}
+
 std::vector<std::string> split_tabs(const std::string& line) {
     std::vector<std::string> fields;
     std::size_t begin = 0;
@@ -296,6 +306,7 @@ bool Session::start(const Config& config, std::string& error) {
     child_ = pid;
     input_.clear();
     capture_count_ = 0;
+    connected_clients_ = 0;
     pending_submission_ = {EventKind::CapturedSubmission};
     pending_expected_ = 0;
     state_ = State::Starting;
@@ -307,6 +318,15 @@ bool Session::start(const Config& config, std::string& error) {
 
 void Session::consume_line(const std::string& line, std::vector<Event>& events) {
     const auto fields = split_tabs(line);
+    if (fields.size() == 2 && fields[0] == "CLIENTS") {
+        std::size_t count{};
+        if (!parse_client_count(fields[1], count)) return;
+        connected_clients_ = count;
+        Event event{EventKind::ClientCount};
+        event.connected_clients = count;
+        events.push_back(std::move(event));
+        return;
+    }
     if (fields.size() == 3 && fields[0] == "STATUS") {
         std::string message;
         if (!hex_decode(fields[2], 512, message)) {
@@ -456,6 +476,7 @@ void Session::stop() {
     child_ = -1;
     close_channel();
     input_.clear();
+    connected_clients_ = 0;
     pending_submission_ = {EventKind::CapturedSubmission};
     pending_expected_ = 0;
 }

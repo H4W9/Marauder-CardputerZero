@@ -30,7 +30,7 @@ struct Paths {
 
 enum class State { Stopped, Starting, Running, Error };
 
-enum class EventKind { Status, CapturedSubmission };
+enum class EventKind { Status, ClientCount, CapturedSubmission };
 
 struct CapturedField {
     std::string name;
@@ -45,6 +45,7 @@ struct Event {
     std::string html_name;
     std::string client;
     std::vector<CapturedField> fields;
+    std::size_t connected_clients{};
 };
 
 bool supported_channel(int channel);
@@ -67,6 +68,7 @@ public:
     State state() const { return state_; }
     const std::string& status() const { return status_; }
     std::uint64_t capture_count() const { return capture_count_; }
+    std::size_t connected_clients() const { return connected_clients_; }
 
 private:
     void consume_line(const std::string& line, std::vector<Event>& events);
@@ -79,6 +81,7 @@ private:
     std::string status_;
     std::string input_;
     std::uint64_t capture_count_{};
+    std::size_t connected_clients_{};
     Event pending_submission_{EventKind::CapturedSubmission};
     std::size_t pending_expected_{};
 };

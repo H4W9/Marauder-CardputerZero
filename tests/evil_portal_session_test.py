@@ -322,12 +322,15 @@ try:
     module.os.write = lambda fd, data: protocol_writes.append((fd, data)) or len(data)
     try:
         module.emit_submission(9, "portal.html", "10.77.1.2", {"é" * 100: ["ø" * 3000]})
+        module.emit_connected_clients(2)
+        module.emit_connected_clients(257)
     finally:
         module.os.write = real_write
     protocol = protocol_writes[0][1].rstrip(b"\n").split(b"\t")
     assert protocol[:4] == [b"EVENT", b"9", b"0", b"1"] and len(protocol) == 8
     assert len(bytes.fromhex(protocol[6].decode())) <= module.MAX_EVENT_NAME_BYTES
     assert len(bytes.fromhex(protocol[7].decode())) <= module.MAX_EVENT_VALUE_BYTES
+    assert protocol_writes[-1][1] == b"CLIENTS\t2\n"
 
     class FakeProcess:
         def __init__(self):
@@ -365,7 +368,12 @@ try:
                 output = ("Supported interface modes:\n\t * managed\n\t * AP\n"
                           "Band 1:\n\t * 2412 MHz [1] (20.0 dBm)\n")
             elif args[:2] == (module.IW, "dev"):
-                output = f"Interface wlan9\n\ttype {self.interface_type}\n"
+                if args[:4] == (module.IW, "dev", "wlan9", "station"):
+                    output = ("Station 02:00:00:00:00:01 (on wlan9)\n"
+                              "\tsignal: -45 dBm\n"
+                              "Station 02:00:00:00:00:02 (on wlan9)\n")
+                else:
+                    output = f"Interface wlan9\n\ttype {self.interface_type}\n"
             elif args[:3] == (module.NMCLI, "-g", "GENERAL.NM-MANAGED"):
                 output = "yes\n"
             elif args[:3] == (module.NMCLI, "-g", "GENERAL.AUTOCONNECT"):
@@ -420,6 +428,7 @@ try:
     try:
         runtime.start()
         assert runtime.healthy()
+        assert runtime.connected_client_count() == 2
         assert runtime.http_pid > 0
         connection = http.client.HTTPConnection(*runtime.bound_http_address, timeout=3)
         connection.request("GET", "/")
@@ -546,6 +555,9 @@ try:
 
         def healthy(self):
             return True
+
+        def connected_client_count(self):
+            return 0
 
         def stop(self):
             return []

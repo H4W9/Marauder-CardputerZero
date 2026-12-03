@@ -235,6 +235,7 @@ public:
     const auto& evil_portal_channels() const { return evil_portal_channels_; }
     const auto& evil_portal_events() const { return evil_portal_events_; }
     std::size_t evil_portal_capture_count() const { return evil_portal_capture_count_; }
+    std::size_t evil_portal_connected_clients() const { return evil_portal_connected_clients_; }
     std::size_t evil_portal_detail_page() const { return evil_portal_detail_page_; }
     std::string evil_portal_submission_detail() const;
     const std::string& evil_portal_message() const { return evil_portal_message_; }
@@ -862,6 +863,7 @@ private:
     bool evil_portal_from_ap_{};
     std::deque<platform::evil_portal::Event> evil_portal_events_;
     std::size_t evil_portal_capture_count_{};
+    std::size_t evil_portal_connected_clients_{};
     std::size_t evil_portal_detail_page_{};
     bool evil_portal_live_follow_{true};
     std::string evil_portal_restore_monitor_id_, evil_portal_restore_monitor_name_;
