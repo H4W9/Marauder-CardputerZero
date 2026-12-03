@@ -153,6 +153,8 @@ try:
     assert "wpa=0" in open_config and "wpa_psk" not in open_config
     dns = module.dnsmasq_config(config, "10.77.18", "10.77.18.1")
     assert "address=/#/10.77.18.1" in dns and "dhcp-range=10.77.18.10,10.77.18.200" in dns
+    assert "dhcp-authoritative" in dns
+    assert "dhcp-option=114,http://10.77.18.1/captive-portal-api" in dns
     firewall = module.nftables_config(config, "marauder_portal_test")
     assert 'iifname "wlan9" udp dport { 53, 67 } accept' in firewall
     assert 'iifname "wlan9" tcp dport { 53, 80 } accept' in firewall
@@ -176,7 +178,8 @@ try:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         connection.request("GET", "/")
         response = connection.getresponse()
-        assert response.status == 200 and response.read() == html
+        assert response.status == 200 and response.version == 11 and response.read() == html
+        assert response.getheader("Pragma") == "no-cache"
         connection.close()
 
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
@@ -205,6 +208,22 @@ try:
         connection.request("GET", "/hotspot-detect.html?cache=123")
         response = connection.getresponse()
         assert response.status == 200 and response.read() == html
+        connection.close()
+
+        for apple_path in ("/library/test/success.html", "/success.txt"):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            connection.request("GET", apple_path)
+            response = connection.getresponse()
+            assert response.status == 200 and response.read() == html
+            connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        connection.request("GET", module.CAPPORT_PATH)
+        response = connection.getresponse()
+        capport = json.loads(response.read())
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "application/captive+json"
+        assert capport == {"captive": True, "user-portal-url": "http://127.0.0.1/"}
         connection.close()
 
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
@@ -425,6 +444,8 @@ try:
         assert worker_record["fields"] == {"worker": ["yes"]}
         assert worker_events == [(1, "login.html", "127.0.0.1", {"worker": ["yes"]})]
         assert len(fake_runner.process_args) == 2
+        assert fake_runner.process_args[0][0] == module.DNSMASQ
+        assert fake_runner.process_args[1][0] == module.HOSTAPD
         flattened_args = " ".join(value for args in fake_runner.process_args for value in args)
         assert "secretpass" not in flattened_args and "Lab Portal" not in flattened_args
         assert "secretpass" not in "".join(fake_runner.configs)

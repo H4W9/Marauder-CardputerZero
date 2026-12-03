@@ -48,6 +48,17 @@ CAPTURE_DEDUPE_SECONDS = 2.0
 MAX_RECENT_CAPTURES = 64
 MAX_NETWORK_ADDRESSES = 32
 MAX_NETWORK_ROUTES = 32
+CAPPORT_PATH = "/captive-portal-api"
+CAPTIVE_PROBE_PATHS = frozenset((
+    "/hotspot-detect.html",
+    "/library/test/success.html",
+    "/success.txt",
+    "/generate_204",
+    "/gen_204",
+    "/ncsi.txt",
+    "/connecttest.txt",
+    "/redirect",
+))
 INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
 FIVE_GHZ_CHANNELS = frozenset((
     32, 34, 36, 38, 40, 42, 44, 46, 48, 52, 56, 60, 64,
@@ -323,6 +334,8 @@ def dnsmasq_config(config, network, gateway):
         f"dhcp-range={network}.10,{network}.200,255.255.255.0,1h",
         f"dhcp-option=3,{gateway}",
         f"dhcp-option=6,{gateway}",
+        f"dhcp-option=114,http://{gateway}{CAPPORT_PATH}",
+        "dhcp-authoritative",
         f"address=/#/{gateway}",
         "log-facility=-",
     )) + "\n"
@@ -486,6 +499,7 @@ class HeaderLimitReader:
 class PortalHandler(http.server.BaseHTTPRequestHandler):
     server_version = "MarauderPortal/1"
     sys_version = ""
+    protocol_version = "HTTP/1.1"
 
     def setup(self):
         super().setup()
@@ -526,7 +540,9 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Connection", "close")
         self.end_headers()
@@ -563,9 +579,22 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
         if include_body:
             self.wfile.write(html)
 
+    def _serve_capport(self, include_body=True):
+        gateway = self.server.server_address[0]
+        payload = json.dumps({
+            "captive": True,
+            "user-portal-url": f"http://{gateway}/",
+        }, separators=(",", ":")).encode("ascii")
+        self._headers(len(payload), content_type="application/captive+json")
+        if include_body:
+            self.wfile.write(payload)
+
     def do_GET(self):
         target = urllib.parse.urlsplit(self.path)
         path = target.path
+        if path == CAPPORT_PATH:
+            self._serve_capport()
+            return
         if target.query:
             if len(target.query.encode("utf-8", "replace")) > MAX_FORM_BYTES:
                 self.send_error(413)
@@ -583,13 +612,19 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
                     return
                 self._redirect()
                 return
-        # Return the selected portal for Apple, Android, Windows, and other
-        # captive-network probe paths. A non-success body triggers their UI
-        # more reliably than a host-dependent redirect chain.
+        # Match Marauder firmware's explicit probe routes while retaining its
+        # host-agnostic catch-all behavior for newer platform endpoints.
+        if path in CAPTIVE_PROBE_PATHS:
+            self._serve_portal()
+            return
         self._serve_portal()
 
     def do_HEAD(self):
-        self._serve_portal(include_body=False)
+        path = urllib.parse.urlsplit(self.path).path
+        if path == CAPPORT_PATH:
+            self._serve_capport(include_body=False)
+        else:
+            self._serve_portal(include_body=False)
 
     def do_POST(self):
         if self.headers.get("Transfer-Encoding"):
@@ -1084,15 +1119,17 @@ class Runtime:
         self._command(IP, "addr", "flush", "dev", self.config.interface)
         self._command(IP, "link", "set", "dev", self.config.interface, "up")
         self._command(IP, "addr", "add", self.gateway + "/24", "dev", self.config.interface)
-        self.children.append(self.runner.popen(HOSTAPD, hostapd))
-        time.sleep(0.35)
-        if self.children[-1].poll() is not None:
-            raise ValueError("Host access point failed to start")
+        # iOS can issue a one-shot probe immediately after DHCP and cache a
+        # failed result, so make HTTP and DNS ready before the AP is joinable.
+        self._start_http_worker()
         self.children.append(self.runner.popen(DNSMASQ, "--no-daemon", "--conf-file=" + dnsmasq))
         time.sleep(0.2)
         if self.children[-1].poll() is not None:
             raise ValueError("Captive DNS failed to start")
-        self._start_http_worker()
+        self.children.append(self.runner.popen(HOSTAPD, hostapd))
+        time.sleep(0.35)
+        if self.children[-1].poll() is not None:
+            raise ValueError("Host access point failed to start")
 
     def healthy(self):
         if not self._drain_captures() or not all(child.poll() is None for child in self.children):
