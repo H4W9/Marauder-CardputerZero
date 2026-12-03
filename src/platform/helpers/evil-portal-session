@@ -44,6 +44,8 @@ MAX_CAPTURE_BYTES = 16 * 1024 * 1024
 MAX_EVENT_NAME_BYTES = 128
 MAX_EVENT_VALUE_BYTES = 4096
 MAX_CAPTURE_FIELDS = 64
+CAPTURE_DEDUPE_SECONDS = 2.0
+MAX_RECENT_CAPTURES = 64
 MAX_NETWORK_ADDRESSES = 32
 MAX_NETWORK_ROUTES = 32
 INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
@@ -338,6 +340,17 @@ def nftables_config(config, table):
     )) + "\n"
 
 
+CAPTURE_HOOK = b"""<script>(function(){document.addEventListener('submit',function(event){try{var data=new URLSearchParams(new FormData(event.target));if(Array.from(data.keys()).length){navigator.sendBeacon('/capture',data);}}catch(_error){}},true);})();</script>"""
+
+
+def inject_capture_hook(html):
+    """Add an in-memory submit observer without modifying the stored portal file."""
+    marker = html.lower().rfind(b"</body>")
+    if marker < 0:
+        return html + CAPTURE_HOOK
+    return html[:marker] + CAPTURE_HOOK + html[marker:]
+
+
 class CommandRunner:
     def run(self, *args, timeout=8, check=True):
         return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -402,30 +415,42 @@ class PortalCapture:
         self.lock = threading.Lock()
         self.sequence = 0
         self.bytes_written = 0
+        self.recent = {}
 
     def capture(self, client, fields):
         prepared = capture_message(client, fields)
         if not prepared:
             return False
-        _message, fields = prepared
-        if self.submit is not None:
-            with self.lock:
-                return self.submit(client, fields)
-        record = {
-            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "client": client,
-            "fields": fields,
-        }
-        encoded = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-        data_size = len(encoded.encode("utf-8"))
-        if data_size > MAX_CAPTURE_LINE_BYTES:
-            return False
+        message, fields = prepared
+        fingerprint = hashlib.sha256(message.encode("utf-8")).digest()
         with self.lock:
+            now = time.monotonic()
+            self.recent = {key: seen for key, seen in self.recent.items()
+                           if now - seen <= CAPTURE_DEDUPE_SECONDS}
+            if fingerprint in self.recent:
+                return True
+            if len(self.recent) >= MAX_RECENT_CAPTURES:
+                del self.recent[min(self.recent, key=self.recent.get)]
+            if self.submit is not None:
+                accepted = self.submit(client, fields)
+                if accepted:
+                    self.recent[fingerprint] = now
+                return accepted
+            record = {
+                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "client": client,
+                "fields": fields,
+            }
+            encoded = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            data_size = len(encoded.encode("utf-8"))
+            if data_size > MAX_CAPTURE_LINE_BYTES:
+                return False
             if self.bytes_written + data_size > MAX_CAPTURE_BYTES:
                 return False
             self.output.write(encoded)
             self.output.flush()
             self.bytes_written += data_size
+            self.recent[fingerprint] = now
             for name, values in fields.items():
                 for value in values:
                     self.sequence += 1
@@ -510,8 +535,32 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
+    def _capture_pairs(self, pairs):
+        fields = {}
+        for raw_name, raw_value in pairs:
+            if raw_name:
+                fields.setdefault(raw_name, []).append(raw_value)
+        return not fields or self.server.capture.capture(self.client_address[0], fields)
+
     def do_GET(self):
-        path = urllib.parse.urlsplit(self.path).path
+        target = urllib.parse.urlsplit(self.path)
+        path = target.path
+        if target.query:
+            if len(target.query.encode("utf-8", "replace")) > MAX_FORM_BYTES:
+                self.send_error(413)
+                return
+            try:
+                pairs = urllib.parse.parse_qsl(target.query, keep_blank_values=True,
+                                               strict_parsing=False, max_num_fields=64)
+            except ValueError:
+                self.send_error(400)
+                return
+            if not self._capture_pairs(pairs):
+                self.server.shutdown()
+                self.send_error(503)
+                return
+            self._redirect()
+            return
         if path not in ("/", "/index.html", "/index.htm"):
             self._redirect()
             return
@@ -555,11 +604,7 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return
-        fields = {}
-        for raw_name, raw_value in pairs:
-            if raw_name:
-                fields.setdefault(raw_name, []).append(raw_value)
-        if fields and not self.server.capture.capture(self.client_address[0], fields):
+        if not self._capture_pairs(pairs):
             self.server.shutdown()
             self.send_error(503)
             return
@@ -686,8 +731,9 @@ def http_worker_main(arguments):
         os.close(html_fd)
         if not html or len(html) > MAX_HTML_BYTES:
             return 1
+        hooked_html = inject_capture_hook(bytes(html))
         capture = PortalCapture(
-            bytes(html), submit=lambda client, fields: _worker_submit(output, client, fields))
+            hooked_html, submit=lambda client, fields: _worker_submit(output, client, fields))
         server = BoundedHTTPServer.from_fd(listener, capture)
         ready = f"READY\t{os.geteuid()}\t{os.getegid()}\n".encode("ascii")
         if not _write_all(output, ready):

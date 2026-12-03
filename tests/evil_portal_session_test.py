@@ -158,6 +158,9 @@ try:
     assert 'iifname "wlan9" tcp dport { 53, 80 } accept' in firewall
     assert firewall.count('iifname "wlan9" drop') == 2
     assert 'oifname "wlan9" drop' in firewall
+    hooked = module.inject_capture_hook(html)
+    assert html in hooked and b"sendBeacon('/capture'" in hooked
+    assert module.inject_capture_hook(b"<html>no body</html>").endswith(module.CAPTURE_HOOK)
 
     captured_output = io.StringIO()
     live_events = []
@@ -179,6 +182,13 @@ try:
         body = "user=alice&password=hunter2&user=second"
         connection.request("POST", "/login", body=body,
                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+        response = connection.getresponse()
+        assert response.status == 302 and response.getheader("Location") == "http://gateway/"
+        response.read()
+        connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        connection.request("GET", "/get?email=bob%40example.com&password=builder")
         response = connection.getresponse()
         assert response.status == 302 and response.getheader("Location") == "http://gateway/"
         response.read()
@@ -209,14 +219,19 @@ try:
         server.server_close()
         worker.join(timeout=3)
         module.emit_event = real_emit
-    record = json.loads(captured_output.getvalue())
-    assert record["client"] == "127.0.0.1"
-    assert record["fields"] == {"user": ["alice", "second"], "password": ["hunter2"]}
+    records = [json.loads(line) for line in captured_output.getvalue().splitlines()]
+    assert len(records) == 2 and records[0]["client"] == "127.0.0.1"
+    assert records[0]["fields"] == {"user": ["alice", "second"], "password": ["hunter2"]}
+    assert records[1]["fields"] == {"email": ["bob@example.com"], "password": ["builder"]}
     assert live_events == [
         (1, "user", "alice"),
         (2, "user", "second"),
         (3, "password", "hunter2"),
+        (4, "email", "bob@example.com"),
+        (5, "password", "builder"),
     ]
+    assert capture.capture("127.0.0.1", {"email": ["bob@example.com"], "password": ["builder"]})
+    assert len(captured_output.getvalue().splitlines()) == 2 and len(live_events) == 5
 
     rejected_capture = module.PortalCapture(html, submit=lambda _client, _fields: False)
     rejected_server = module.BoundedHTTPServer(("127.0.0.1", 0), rejected_capture)
@@ -373,6 +388,12 @@ try:
         runtime.start()
         assert runtime.healthy()
         assert runtime.http_pid > 0
+        connection = http.client.HTTPConnection(*runtime.bound_http_address, timeout=3)
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        served = response.read()
+        assert response.status == 200 and b"sendBeacon('/capture'" in served
+        connection.close()
         connection = http.client.HTTPConnection(*runtime.bound_http_address, timeout=3)
         connection.request("POST", "/login", body="worker=yes",
                            headers={"Content-Type": "application/x-www-form-urlencoded"})
