@@ -43,11 +43,13 @@ public:
 
 private:
     struct LoadedFont;
+    struct StandardFont;
 
     void add_root_if_valid(std::filesystem::path path);
 
     std::vector<std::filesystem::path> roots_;
     std::vector<std::unique_ptr<LoadedFont>> loaded_fonts_;
+    std::vector<std::unique_ptr<StandardFont>> standard_fonts_;
 };
 
 } // namespace app

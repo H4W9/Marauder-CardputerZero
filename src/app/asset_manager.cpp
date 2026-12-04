@@ -15,6 +15,15 @@
 #include <algorithm>
 #include <utility>
 
+// Marauder-Handheld drawn on its 100-unit pixel grid, pre-rendered at 1 bpp.
+// The grid is 10 px per em, so only 10 px (1x) and 20 px (2x) are pixel-exact;
+// FreeType at any other size smears the pixels into grey anti-aliasing.
+// Generated from assets/fonts/Marauder-Handheld.ttf with lv_font_conv (see file headers).
+extern "C" {
+LV_FONT_DECLARE(marauder_handheld_10)
+LV_FONT_DECLARE(marauder_handheld_20)
+}
+
 #ifndef APP_NAME
 #define APP_NAME "marauder_cardputerzero"
 #endif
@@ -81,6 +90,14 @@ struct AssetManager::LoadedFont {
     std::filesystem::path path;
     uint32_t size;
     lv_font_t* font;
+};
+
+// Mutable copy of a compiled pixel-font cut, so each requested size and
+// weight can carry its own fallback chain.
+struct AssetManager::StandardFont {
+    uint32_t size;
+    StandardFontWeight weight;
+    lv_font_t font;
 };
 
 AssetManager::AssetManager(std::string app_name, std::filesystem::path cmake_assets_root) {
@@ -168,13 +185,19 @@ lv_font_t* AssetManager::load_font(const std::filesystem::path& file_name, uint3
 }
 
 lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
-    auto* pixel = load_font("Marauder-Handheld.ttf", size);
+    auto existing = std::find_if(standard_fonts_.begin(), standard_fonts_.end(), [&](const auto& standard) {
+        return standard && standard->size == size && standard->weight == weight;
+    });
+    if (existing != standard_fonts_.end()) {
+        return &(*existing)->font;
+    }
+
+    auto standard = std::make_unique<StandardFont>(
+        StandardFont{size, weight, size >= 18 ? marauder_handheld_20 : marauder_handheld_10});
 #if USE_DESKTOP
-    if (pixel) pixel->fallback = &lv_font_montserrat_12;
-    LV_UNUSED(size);
-    LV_UNUSED(weight);
-    return pixel;
+    standard->font.fallback = &lv_font_montserrat_12;
 #else
+    // Glyphs outside printable ASCII fall back to Noto Sans CJK at the requested size.
     const char* path = weight == StandardFontWeight::Regular
                            ? kNotoSansCjkRegular
                            : kNotoSansCjkBold;
@@ -182,9 +205,10 @@ lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight we
     if (font) {
         font->fallback = fallback_font(size);
     }
-    if (pixel) pixel->fallback = font ? font : fallback_font(size);
-    return pixel ? pixel : font;
+    standard->font.fallback = font ? font : fallback_font(size);
 #endif
+    standard_fonts_.push_back(std::move(standard));
+    return &standard_fonts_.back()->font;
 }
 
 void AssetManager::add_root_if_valid(std::filesystem::path path) {
