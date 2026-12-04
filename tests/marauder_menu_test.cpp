@@ -148,22 +148,32 @@ int main() {
     menu.back();
     menu.back();
 
-    // Cross-radio and GPS/map workflows live together under Location.
+    // Location keeps live GPS and collection workflows.
     select_index(menu, 2);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 6 || std::string(menu.title()) != "Location") return 60;
+    if (menu.columns() != 1 || menu.item_count() != 4 || std::string(menu.title()) != "Location") return 60;
     const MarauderMenuAction location_actions[] = {
         MarauderMenuAction::OpenRemoteId,
         MarauderMenuAction::OpenWardrive,
         MarauderMenuAction::OpenGpsTrack,
         MarauderMenuAction::OpenGpsInfo,
-        MarauderMenuAction::OpenMapPacks,
     };
-    for (std::size_t i = 0; i < 5; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (!select_index(menu, i) || menu.activate() != location_actions[i]) return 61 + static_cast<int>(i);
     }
-    select_index(menu, 5);
-    if (menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 4) return 66;
+    menu.back();
+
+    // Maps and wardrive configuration are direct Device entries.
+    select_index(menu, 3);
+    menu.activate();
+    if (menu.columns() != 1 || menu.item_count() != 9) return 80;
+    if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
+    select_index(menu, 1);
+    if (std::string(menu.item(1).label) != "Offline Maps" ||
+        menu.activate() != MarauderMenuAction::OpenMapPacks) return 82;
+    select_index(menu, 2);
+    if (std::string(menu.item(2).label) != "Wardrive Settings" ||
+        menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 4) return 83;
     const MarauderMenuAction wardrive_actions[] = {
         MarauderMenuAction::CycleWardriveDwell,
         MarauderMenuAction::CycleWardrivePriority,
@@ -174,29 +184,24 @@ int main() {
         if (!select_index(menu, i) || menu.activate() != wardrive_actions[i]) return 67 + static_cast<int>(i);
     }
     menu.back();
-    if (menu.selected_index() != 5) return 70;
-    menu.back();
+    if (menu.selected_index() != 2) return 70;
 
-    // Device contains hardware, presentation/privacy, files, accounts, activity, and diagnostics.
+    // Device also contains presentation/privacy, files, accounts, activity, and diagnostics.
     select_index(menu, 3);
-    menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 7) return 80;
-    if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
-    select_index(menu, 1);
     menu.activate();
     int failure = 0;
     if (!expect_actions(menu, {MarauderMenuAction::Brightness, MarauderMenuAction::DimDelay,
                                MarauderMenuAction::CycleBatteryDisplay, MarauderMenuAction::CycleCensor},
                         failure, 82)) return failure;
     menu.back();
-    select_index(menu, 2);
+    select_index(menu, 4);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
                                MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenWardriveFiles,
                                MarauderMenuAction::OpenPortalFiles, MarauderMenuAction::OpenPortalCredentials,
                                MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();
-    select_index(menu, 3);
+    select_index(menu, 5);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::UploadPolicy, MarauderMenuAction::WigleName,
                                MarauderMenuAction::WigleToken, MarauderMenuAction::WdgKey,
@@ -204,11 +209,11 @@ int main() {
                                MarauderMenuAction::CheckWigle, MarauderMenuAction::CheckWdg},
                         failure, 100)) return failure;
     menu.back();
-    select_index(menu, 4);
-    if (menu.activate() != MarauderMenuAction::OpenActivity) return 109;
-    select_index(menu, 5);
-    if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
     select_index(menu, 6);
+    if (menu.activate() != MarauderMenuAction::OpenActivity) return 109;
+    select_index(menu, 7);
+    if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
+    select_index(menu, 8);
     if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
 
     // Back restores the selected row in every parent frame.

@@ -84,11 +84,11 @@ const std::vector<Item>& items_for(Id menu) {
         {"Wardrive", Color::Green, Action::OpenWardrive, Id::Main, false, true},
         {"GPS Track", Color::Orange, Action::OpenGpsTrack, Id::Main, false, true},
         {"GPS Status", Color::Red, Action::OpenGpsInfo, Id::Main, false, true},
-        {"Offline Maps", Color::Cyan, Action::OpenMapPacks, Id::Main, false, true},
-        {"Wardrive Settings", Color::Yellow, Action::None, Id::WardriveSettings, true, true},
     };
     static const std::vector<Item> device = {
         {"Radio Setup", Color::Cyan, Action::OpenRadioSetup, Id::Main, false, true},
+        {"Offline Maps", Color::Cyan, Action::OpenMapPacks, Id::Main, false, true},
+        {"Wardrive Settings", Color::Yellow, Action::None, Id::WardriveSettings, true, true},
         {"Display & Privacy", Color::Green, Action::None, Id::Display, true, true},
         {"Files & Storage", Color::Blue, Action::None, Id::FilesAndMemory, true, true},
         {"Accounts & Uploads", Color::Magenta, Action::None, Id::Accounts, true, true},
