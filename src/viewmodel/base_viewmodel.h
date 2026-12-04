@@ -66,6 +66,7 @@ public:
     struct WardriveMapPoint {
         int32_t latitude_e7{}, longitude_e7{};
         bool bluetooth{};
+        bool break_before{};
     };
     struct WardriveRadioAssignment {
         std::string interface_name;
@@ -424,6 +425,24 @@ public:
     lv_subject_t* map_subject() { return map_generation_.native(); }
     void show_pineapple_page();
     enum class GpsTool { Info, Wardrive, Track };
+    void show_geofences_page();
+    void move_geofence(int direction);
+    void select_geofence();
+    void mark_geofence_here();
+    void geofence_key(uint32_t key);
+    void geofence_back();
+    bool delete_selected_geofence();
+    bool geofence_editing() const { return geofence_editing_; }
+    bool geofence_details() const { return geofence_details_; }
+    std::size_t geofence_cursor() const { return geofence_cursor_; }
+    std::size_t geofence_field() const { return geofence_field_; }
+    const auto& geofences() const { return model_.geofences(); }
+    const auto& geofence_fields() const { return geofence_fields_; }
+    bool geofence_enabled_draft() const { return geofence_enabled_draft_; }
+    const std::string& geofence_message() const { return geofence_message_; }
+    lv_subject_t* geofence_subject() { return geofence_generation_.native(); }
+    std::optional<model::GeofenceHit> current_geofence() const;
+    std::string geofence_status_label() const;
     void show_gps_tool(GpsTool tool);
     void toggle_gps_recording();
     GpsTool gps_tool() const { return gps_tool_; }
@@ -712,9 +731,23 @@ private:
     void update_bluetooth_capture();
     void update_remote_bluetooth();
     std::unordered_set<std::string> bluetooth_seen_;
+    std::size_t geofence_cursor_{}, geofence_field_{};
+    bool geofence_details_{}, geofence_editing_{}, geofence_enabled_draft_{true};
+    std::array<std::string, 4> geofence_fields_{};
+    std::string geofence_input_backup_, geofence_message_;
+    reactive::IntSubject geofence_generation_{0};
+    mutable bool geofence_cache_valid_{};
+    mutable int32_t geofence_cache_lat_{}, geofence_cache_lon_{};
+    mutable std::optional<model::GeofenceHit> geofence_cache_;
+    std::optional<model::GeofenceHit> geofence_at(int32_t lat, int32_t lon) const;
+    bool geofence_blocks(int32_t lat, int32_t lon) const {
+        const auto hit = geofence_at(lat, lon);
+        return hit && hit->inside;
+    }
     platform::wireless::WardriveChannels wardrive_channels_;
     std::deque<WardriveSighting> wardrive_sightings_;
     std::deque<WardriveMapPoint> wardrive_route_, wardrive_map_points_;
+    bool wardrive_route_gap_{true};
     std::unordered_set<std::string> wardrive_plotted_;
     unsigned wardrive_view_{};
     std::size_t wardrive_channel_offset_{};

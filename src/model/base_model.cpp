@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <algorithm>
+#include <charconv>
 #include <iterator>
 #include <filesystem>
 #include <fstream>
@@ -77,6 +78,33 @@ static bool replace_preference(const std::filesystem::path& path, const std::str
     return false;
 }
 
+namespace {
+template <typename T>
+bool parse_number(const std::string& text, T& value) {
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    return error == std::errc{} && end == text.data() + text.size();
+}
+
+std::filesystem::path geofence_path(std::size_t index) {
+    return preference_path(("geofence-" + std::to_string(index)).c_str());
+}
+
+Geofence load_geofence(std::size_t index) {
+    std::ifstream input(geofence_path(index));
+    std::string enabled, latitude, longitude, radius, name;
+    Geofence fence;
+    if (!std::getline(input, enabled) || !std::getline(input, latitude) ||
+        !std::getline(input, longitude) || !std::getline(input, radius) ||
+        !std::getline(input, name) || (enabled != "0" && enabled != "1") ||
+        !parse_number(latitude, fence.latitude_e7) ||
+        !parse_number(longitude, fence.longitude_e7) ||
+        !parse_number(radius, fence.radius_feet)) return {};
+    fence.enabled = enabled == "1";
+    fence.name = std::move(name);
+    return valid_geofence(fence) ? fence : Geofence{};
+}
+} // namespace
+
 bool store_credential(Credential field, const std::string& value) {
     return replace_preference(credential_path(field), value);
 }
@@ -136,6 +164,20 @@ bool BaseModel::cycle_wardrive_adapters() {
     wardrive_all_idle_adapters_ = !wardrive_all_idle_adapters_;
     return true;
 }
+bool BaseModel::save_geofence(std::size_t index, const Geofence& fence) {
+    if (index >= geofences_.size() || !valid_geofence(fence)) return false;
+    const auto value = std::string(fence.enabled ? "1\n" : "0\n") +
+        std::to_string(fence.latitude_e7) + "\n" + std::to_string(fence.longitude_e7) + "\n" +
+        std::to_string(fence.radius_feet) + "\n" + fence.name + "\n";
+    if (!replace_preference(geofence_path(index), value)) return false;
+    geofences_[index] = fence;
+    return true;
+}
+bool BaseModel::delete_geofence(std::size_t index) {
+    if (index >= geofences_.size() || !replace_preference(geofence_path(index), "")) return false;
+    geofences_[index] = {};
+    return true;
+}
 bool BaseModel::set_monitor_preference(const std::string& stable_id, bool enabled) {
     if (stable_id.empty() || stable_id.size() > 256 || stable_id.find_first_of("\r\n") != std::string::npos ||
         stable_id.rfind("ifindex:", 0) == 0) return false;
@@ -155,6 +197,7 @@ bool BaseModel::set_trusted_profile(const std::string& uuid) {
 }
 
 BaseModel::BaseModel() {
+    for (std::size_t i = 0; i < geofences_.size(); ++i) geofences_[i] = load_geofence(i);
     std::ifstream selection(preference_path("wifi-adapter"));
     std::getline(selection, selected_adapter_id_);
     selected_bluetooth_id_ = read_value("bluetooth-adapter");

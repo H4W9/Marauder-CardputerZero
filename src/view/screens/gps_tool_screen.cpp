@@ -96,7 +96,8 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
     auto* medium = assets().load_standard_font(12);
     auto* large = assets().load_standard_font(16);
     const auto colors = view::palette(view_model().is_dark_mode());
-    heading_ = label(content, 9, 3, 220, medium);
+    heading_ = label(content, 9, 3, 116, medium);
+    geofence_badge_ = label(content, 126, 4, 106, assets().load_standard_font(9));
     state_ = label(content, 235, 4, 76, small);
     lv_obj_set_style_text_align(state_, LV_TEXT_ALIGN_RIGHT, 0);
     auto* card = summary_card_ = lv_obj_create(content);
@@ -281,6 +282,7 @@ void GpsToolScreen::render() {
     const bool track = vm.gps_tool() == viewmodel::BaseViewModel::GpsTool::Track;
     const bool record = vm.gps_recording();
     if (wardrive) {
+        lv_obj_remove_flag(geofence_badge_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(summary_card_, LV_OBJ_FLAG_HIDDEN);
         for (auto* obj : {wifi_card_, bluetooth_card_, total_card_, wardrive_status_})
             if (!feed_view) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
@@ -291,6 +293,7 @@ void GpsToolScreen::render() {
         lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(file_, LV_OBJ_FLAG_HIDDEN);
     } else {
+        lv_obj_add_flag(geofence_badge_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(summary_card_, LV_OBJ_FLAG_HIDDEN);
         for (auto* obj : {wifi_card_, bluetooth_card_, total_card_, wardrive_status_})
             lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
@@ -304,11 +307,16 @@ void GpsToolScreen::render() {
     else lv_obj_add_flag(channels_, LV_OBJ_FLAG_HIDDEN);
     if (assignment_view) lv_obj_remove_flag(assignments_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(assignments_, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(heading_, wardrive ? (map_view ? "Wardrive / map" :
-                      channel_view ? "Wardrive / channels" :
-                      assignment_view ? "Wardrive / radio blocks" : "Wardrive / unique seen") :
+    lv_label_set_text(heading_, wardrive ? (map_view ? "Wardrive: map" :
+                      channel_view ? "Wardrive: ch" :
+                      assignment_view ? "Wardrive: radios" : "Wardrive: feed") :
                       track ? "GPS / Track" : "GPS / Receiver");
-    lv_label_set_text(state_, record ? wardrive ?
+    const auto geofence = wardrive ? vm.current_geofence() : std::nullopt;
+    const auto geofence_label = wardrive ? vm.geofence_status_label() : std::string{};
+    lv_label_set_text(geofence_badge_, geofence_label.c_str());
+    lv_obj_set_style_text_color(geofence_badge_, geofence && geofence->inside ? colors.error :
+        geofence ? colors.info : geofence_label == "GF OFF" ? colors.text_disabled : colors.warning, 0);
+    lv_label_set_text(state_, record && geofence && geofence->inside ? "GF PAUSE" : record ? wardrive ?
         (vm.bluetooth_scanning() ? "REC Wi+BT" : "REC Wi") : "REC" :
         wardrive || track ? "IDLE" : "LIVE");
     const std::string fix = lv_subject_get_string(vm.gps_status_subject());
@@ -542,6 +550,7 @@ void GpsToolScreen::draw_wardrive_map(lv_event_t* event) {
     line.width = 2;
     const auto& route = vm.wardrive_route();
     for (std::size_t i = 1; i < route.size(); ++i) {
+        if (route[i].break_before) continue;
         line.p1 = projected(route[i - 1]);
         line.p2 = projected(route[i]);
         if (line.p1.x == line.p2.x && line.p1.y == line.p2.y) continue;
